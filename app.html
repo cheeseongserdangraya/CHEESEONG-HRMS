@@ -29,6 +29,7 @@
     <button class="tab-btn" id="tab-mc" onclick="switchTab('mc')">医药费报销</button>
     <button class="tab-btn" id="tab-loan" onclick="switchTab('loan')">借支记录</button>
     <button class="tab-btn" id="tab-att" onclick="switchTab('att')">打卡比对</button>
+    <button class="tab-btn" id="tab-rec" onclick="switchTab('rec')">排班打卡对账</button>
     <button class="tab-btn" id="tab-leave" onclick="switchTab('leave')">请假管理</button>
     <button class="tab-btn" id="tab-ph" onclick="switchTab('ph')">PH假期</button>
   </div>
@@ -458,6 +459,11 @@
       <div id="ph-history-summary" style="margin-bottom:16px;"></div>
       <div id="ph-history-list"></div>
     </div>
+  </div>
+
+  <!-- ============ 排班打卡对账(自己独立的页面和资料表,只是放在这个分页里打开;第一次点进来才载入) ============ -->
+  <div id="panel-rec" style="display:none;">
+    <iframe id="rec-frame" title="排班打卡对账" style="width:100%;height:calc(100vh - 150px);min-height:640px;border:1px solid var(--border);border-radius:12px;background:#fff;"></iframe>
   </div>
 </div>
 

@@ -36,6 +36,9 @@ nav{display:flex;gap:2px;overflow-x:auto}
 nav button{background:transparent;border:0;color:#f3dcda;font:inherit;padding:10px 16px;min-height:44px;cursor:pointer;border-radius:8px 8px 0 0;white-space:nowrap}
 nav button.on{background:var(--bg);color:var(--red);font-weight:700}
 body.guest .bar,body.guest nav{display:none}
+/* 放在 HRMS 的分页里打开时:HRMS 上面已经有标题和登出,这里不再重复(在这里登出会连 HRMS 一起登出) */
+body.embed header h1,body.embed .lo{display:none}
+body.embed header{padding-top:10px}
 header{padding-bottom:0}body.guest header{padding-bottom:14px}
 main{padding:18px max(3vw,16px) 40px}
 h2{font-size:18px;margin:0 0 6px;color:var(--red)}
@@ -110,6 +113,7 @@ summary{padding:8px 12px;cursor:pointer;font-weight:500}
 });
 </script>
 <script>
+if(window.top!==window)document.body.classList.add("embed");
 {
 const $=s=>document.querySelector(s),main=$("#main");
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
