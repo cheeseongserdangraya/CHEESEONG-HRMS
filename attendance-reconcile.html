@@ -1,0 +1,458 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>排班打卡对账</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700&display=swap" rel="stylesheet">
+<script src="https://unpkg.com/@supabase/supabase-js@2"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>
+/* VOICE: calm back-office tool, same voice as the staff memo
+   IDEA: the paper monthly roster sheet, made live
+   PICTURE: the roster grid itself, then the review list
+   COLOUR and TYPE: memo claret #8b1a1a on white, warm grey lines; Noto Sans SC
+   LAYOUT: store/month bar, four steps as tabs, working area full width */
+:root{color-scheme:light dark;
+--bg:light-dark(#ffffff,#16110f);--ink:light-dark(#1d1a19,#efe8e5);--mut:light-dark(#6e6461,#a89c98);
+--line:light-dark(#e4d9d6,#3a2f2c);--soft:light-dark(#f8f2f0,#221a18);--red:light-dark(#8b1a1a,#e0726c);
+--redbg:light-dark(#8b1a1a,#5c1616);--warn:light-dark(#b45309,#f0a35b);--warnbg:light-dark(#fff4e5,#3a2a17);
+--ok:light-dark(#1f6f4a,#6fcf9b)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 "Noto Sans SC",system-ui,sans-serif;overflow-x:clip}
+header{background:var(--redbg);color:#fff;padding:16px max(3vw,16px) 0}
+header h1{margin:0 0 10px;font-size:22px;font-weight:700}
+.bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:12px}
+.seg{display:flex;border:1px solid rgba(255,255,255,.5);border-radius:8px;overflow:hidden}
+.seg button{background:transparent;color:#fff;border:0;padding:0 14px;min-height:40px;font:inherit;cursor:pointer}
+.seg button.on{background:#fff;color:#8b1a1a;font-weight:700}
+input[type=month]{font:inherit;font-size:16px;min-height:40px;border-radius:8px;border:1px solid rgba(255,255,255,.5);padding:0 10px;background:#fff;color:#1d1a19}
+#save,#who{font-size:13px;opacity:.85}
+.bar .lo{margin-left:auto;background:transparent;color:#fff;border:1px solid rgba(255,255,255,.5);border-radius:8px;min-height:40px;padding:0 14px;font:inherit;cursor:pointer}
+nav{display:flex;gap:2px;overflow-x:auto}
+nav button{background:transparent;border:0;color:#f3dcda;font:inherit;padding:10px 16px;min-height:44px;cursor:pointer;border-radius:8px 8px 0 0;white-space:nowrap}
+nav button.on{background:var(--bg);color:var(--red);font-weight:700}
+body.guest .bar,body.guest nav{display:none}
+header{padding-bottom:0}body.guest header{padding-bottom:14px}
+main{padding:18px max(3vw,16px) 40px}
+h2{font-size:18px;margin:0 0 6px;color:var(--red)}
+.hint{color:var(--mut);font-size:13px;margin:0 0 12px}
+.btn{font:inherit;min-height:40px;padding:0 14px;border-radius:8px;border:1px solid var(--line);background:var(--soft);color:var(--ink);cursor:pointer}
+.btn.pri{background:var(--red);border-color:var(--red);color:#fff}
+.btn:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--warn);outline-offset:2px}
+button:disabled,input:disabled,select:disabled,textarea:disabled{opacity:.55;cursor:not-allowed}
+table{border-collapse:collapse;width:100%}
+th,td{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}
+th{font-size:13px;color:var(--mut);font-weight:500}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.scroll{overflow-x:auto}
+input.t,select.t{font:inherit;font-size:16px;min-height:38px;border:1px solid var(--line);border-radius:6px;padding:0 8px;background:var(--bg);color:var(--ink);width:100%}
+.pal{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 12px;position:sticky;top:0;background:var(--bg);padding:8px 0;z-index:3}
+.pal button{min-width:46px;min-height:40px;border-radius:8px;border:2px solid transparent;font:inherit;font-weight:700;cursor:pointer}
+.pal button.on{border-color:var(--ink)}
+.grid{border-collapse:separate;border-spacing:0;width:max-content;user-select:none;touch-action:manipulation}
+.grid th,.grid td{border:0;border-right:1px solid var(--line);border-bottom:1px solid var(--line);padding:0;text-align:center}
+.grid th{font-size:12px;padding:4px 0;width:38px;line-height:1.25}
+.grid th.we,.grid td.we{background:var(--soft)}
+.grid .nm{position:sticky;left:0;background:var(--bg);text-align:left;padding:0 10px;min-width:120px;font-weight:500;z-index:2;white-space:nowrap}
+.grid td.c{width:38px;height:36px;font-size:13px;font-weight:700;cursor:pointer}
+body.ro .grid td.c{cursor:default}
+.k-A{background:#dbeafe;color:#1e3a8a}.k-B{background:#dcfce7;color:#14532d}.k-C1{background:#ede9fe;color:#4c1d95}.k-C2{background:#fae8ff;color:#701a75}
+.k-F{background:#fee2e2;color:#991b1b}.k-FD{background:#ffedd5;color:#9a3412}.k-O{background:#e7e5e4;color:#44403c}.k-AL,.k-UL,.k-MC{background:#fef9c3;color:#713f12}
+.k-½{background:#cffafe;color:#155e75}.k-PH{background:#f5d0fe;color:#86198f}.k-x{background:var(--bg);color:var(--mut)}
+.legend{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:4px 16px;font-size:13px;color:var(--mut);margin-top:14px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:4px 0 18px}
+.kpi{border:1px solid var(--line);border-radius:10px;padding:10px 14px}
+.kpi b{display:block;font-size:clamp(24px,4vw,32px);line-height:1.1;color:var(--red);font-variant-numeric:tabular-nums}
+.kpi span{font-size:13px;color:var(--mut)}
+.rv{border:1px solid var(--line);border-left:4px solid var(--warn);border-radius:8px;padding:10px 12px;margin-bottom:8px;display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1.2fr) minmax(0,1.6fr);gap:8px 14px;align-items:start}
+.rv.done{border-left-color:var(--ok)}
+.rv .who{font-weight:700}.rv .iss{color:var(--warn);font-weight:500}
+.rv .row{display:flex;gap:6px;flex-wrap:wrap}
+.slots{display:flex;gap:3px;flex-wrap:wrap;font-variant-numeric:tabular-nums}
+.slots i{font-style:normal;border:1px solid var(--line);border-radius:4px;padding:0 5px;min-width:44px;text-align:center;font-size:13px}
+.slots i.e{color:var(--mut)}
+.tag{display:inline-block;font-size:12px;border-radius:4px;padding:0 6px;background:var(--soft);color:var(--mut)}
+.bad{color:var(--warn);font-weight:700}
+details{border:1px solid var(--line);border-radius:8px;margin-bottom:6px}
+summary{padding:8px 12px;cursor:pointer;font-weight:500}
+.msg{background:var(--warnbg);border-radius:8px;padding:10px 12px;margin:0 0 12px;font-size:14px}
+.empty{color:var(--mut);padding:24px 0}
+.login{max-width:360px;margin:40px auto;padding:22px;border:1px solid var(--line);border-radius:12px}
+.login label{display:block;margin:12px 0 4px;font-size:13px;color:var(--mut)}
+.login .btn{width:100%;margin-top:16px}
+@media(max-width:700px){.rv{grid-template-columns:1fr}}
+@media(prefers-reduced-motion:no-preference){.pane{animation:f .18s ease-out}@keyframes f{from{opacity:.4}}}
+</style>
+</head>
+<body class="guest">
+<header>
+  <h1>排班打卡对账</h1>
+  <div class="bar">
+    <div class="seg" id="stores"><button data-s="fo">FIRST ONE</button><button data-s="cs">CS FIRST ONE</button></div>
+    <input type="month" id="month" aria-label="月份">
+    <span id="save"></span><span id="who"></span>
+    <button class="lo" id="logout" type="button">退出登录</button>
+  </div>
+  <nav id="tabs">
+    <button data-t="staff">① 员工名单</button><button data-t="roster">② 排班表</button>
+    <button data-t="punch">③ 打卡记录</button><button data-t="result">④ 对账结果</button>
+  </nav>
+</header>
+<main id="main"><p class="empty">载入中…</p></main>
+<script>
+// 程序文件每次打开都重新下载(网址后面带时间),避免浏览器留着旧版本
+['config','supabaseClient','reconcile-core'].forEach(function(n){
+  document.write('<script src="js/'+n+'.js?v='+Date.now()+'"><\/script>');
+});
+</script>
+<script>
+{
+const $=s=>document.querySelector(s),main=$("#main");
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const STORE={fo:"FIRST ONE",cs:"CS FIRST ONE"};
+const now=new Date();
+const st={store:"fo",month:now.getFullYear()+"-"+String(now.getMonth()+1).padStart(2,"0"),tab:"roster",
+  staff:[],roster:{codes:{},ovr:{}},punch:null,feedme:null,paint:"A",onlyOpen:true,loaded:false};
+let canEdit=false;
+const nDays=()=>{const[y,m]=st.month.split("-").map(Number);return new Date(y,m,0).getDate()};
+const dateOf=d=>{const[y,m]=st.month.split("-").map(Number);return new Date(y,m-1,d)};
+const uid=()=>crypto.randomUUID();
+const setSave=t=>{$("#save").textContent=t};
+
+/* ---------- 登入 / 权限 ---------- */
+function showLogin(msg){
+  document.body.classList.add("guest");document.body.classList.remove("ro");
+  canEdit=false;$("#who").textContent="";
+  main.innerHTML=`<div class="login pane"><h2>登入</h2>
+    <label for="li-email">Email</label><input class="t" id="li-email" type="email" autocomplete="username">
+    <label for="li-pass">密码</label><input class="t" id="li-pass" type="password" autocomplete="current-password">
+    <button class="btn pri" id="li-btn" type="button">登入</button>
+    <p class="hint" id="li-err" style="margin-top:12px;color:var(--warn)">${esc(msg||"")}</p></div>`;
+  const go=async()=>{
+    const email=$("#li-email").value.trim(),pass=$("#li-pass").value,err=$("#li-err"),btn=$("#li-btn");
+    if(!email||!pass){err.textContent="请输入 email 和密码";return}
+    btn.disabled=true;btn.textContent="登入中…";err.textContent="";
+    const{error}=await sb.auth.signInWithPassword({email,password:pass});
+    btn.disabled=false;btn.textContent="登入";
+    if(error){err.textContent="登入失败："+error.message;return}
+    start()};
+  $("#li-btn").onclick=go;
+  $("#li-pass").addEventListener("keydown",e=>{if(e.key==="Enter")go()});
+}
+async function start(){
+  const{data:{session}}=await sb.auth.getSession();
+  if(!session){showLogin();return}
+  const{data:p,error}=await sb.from("profiles").select("id, role, display_name").eq("id",session.user.id).single();
+  if(error||!p){await sb.auth.signOut();showLogin("这个账号还没有设定角色，请联系管理员。");return}
+  canEdit=p.role==="admin";
+  document.body.classList.remove("guest");document.body.classList.toggle("ro",!canEdit);
+  $("#who").textContent=(p.display_name||"")+(canEdit?"":"（只读）");
+  await load();
+}
+
+/* ---------- storage ---------- */
+const withTimeout=p=>Promise.race([p,new Promise((_,r)=>setTimeout(()=>r(new Error("读取逾时")),12000))]);
+let loadSeq=0;
+async function load(){
+  const my=++loadSeq;
+  st.loaded=false;render();
+  st.staff=[];st.roster={codes:{},ovr:{}};st.punch=null;st.feedme=null;
+  try{
+    const q=t=>sb.from(t).select("*");
+    const[a,b,c,d]=await withTimeout(Promise.all([
+      q("att_staff").eq("store",st.store).order("sort_order").order("created_at"),
+      q("att_roster").eq("store",st.store).eq("month",st.month),
+      q("att_override").eq("store",st.store).eq("month",st.month),
+      q("att_punch").eq("store",st.store).eq("month",st.month)]));
+    if(my!==loadSeq)return; // 中途又切换了店/月份,这次的结果作废
+    for(const r of[a,b,c,d])if(r.error)throw r.error;
+    st.staff=a.data.map(r=>({id:r.id,name:r.name||"",punch:r.punch_name||"",punch2:r.punch_name2||"",mode:r.punch_mode||""}));
+    b.data.forEach(r=>{const arr=Array(31).fill("");(Array.isArray(r.codes)?r.codes:[]).forEach((v,i)=>{if(i<31)arr[i]=v||""});st.roster.codes[r.staff_id]=arr});
+    c.data.forEach(r=>{(st.roster.ovr[r.staff_id]||(st.roster.ovr[r.staff_id]={}))[r.day]={t:r.times||"",note:r.note||""}});
+    d.data.forEach(r=>{const y=+r.month.slice(0,4),m=+r.month.slice(5);
+      if(r.source==="machine")st.punch={file:r.file_name||"",format:r.format||"",year:y,month:m,people:r.people||{}};
+      if(r.source==="feedme")st.feedme={year:y,month:m,people:r.people||{}}});
+    setSave("");
+  }catch(e){if(my!==loadSeq)return;setSave("资料读取失败："+((e&&e.message)||"请稍后重新打开"))}
+  st.loaded=true;render()
+}
+const up=async(table,rows,conflict)=>{const{error}=await sb.from(table).upsert(rows,{onConflict:conflict});if(error)throw error};
+const del=async(table,match)=>{let q=sb.from(table).delete();for(const k in match)q=q.eq(k,match[k]);const{error}=await q;if(error)throw error};
+/* 所有写入排成一条队伍,一个做完才做下一个(员工要先存好,排班才存得进去) */
+const timers={};let inflight=0,queue=Promise.resolve();
+function task(fn){
+  inflight++;setSave("保存中…");
+  queue=queue.then(fn).then(()=>{inflight--;if(!inflight&&!Object.keys(timers).length)setSave("已保存")},
+    e=>{inflight--;setSave("保存失败："+((e&&e.message)||e))});
+}
+function persist(kind){
+  const store=st.store,month=st.month;
+  if(kind==="staff"){
+    const rows=st.staff.map((s,i)=>({id:s.id,store,sort_order:i,name:s.name||"",punch_name:s.punch||null,punch_name2:s.punch2||null,punch_mode:s.mode||""}));
+    if(rows.length)task(()=>up("att_staff",rows,"id"))}
+  if(kind==="roster"){
+    const rows=st.staff.filter(s=>st.roster.codes[s.id]).map(s=>({store,month,staff_id:s.id,codes:st.roster.codes[s.id].slice()}));
+    if(rows.length)task(()=>up("att_roster",rows,"store,month,staff_id"))}
+  if(kind==="punch"&&st.punch){const p=st.punch;
+    task(()=>up("att_punch",[{store,month,source:"machine",file_name:p.file||null,format:p.format||null,people:p.people}],"store,month,source"))}
+  if(kind==="feedme"&&st.feedme){const f=st.feedme;
+    task(()=>up("att_punch",[{store,month,source:"feedme",file_name:null,format:"FeedMe",people:f.people}],"store,month,source"))}
+}
+function save(kind,delay=700){
+  if(!canEdit)return;clearTimeout(timers[kind]);setSave("未保存…");
+  timers[kind]=setTimeout(()=>{delete timers[kind];persist(kind)},delay);
+}
+async function flushAll(){Object.keys(timers).forEach(k=>{clearTimeout(timers[k]);delete timers[k];persist(k)});await queue}
+function saveOvr(id,d){
+  const store=st.store,month=st.month,o=(st.roster.ovr[id]||{})[d];
+  if(o)task(()=>up("att_override",[{store,month,staff_id:id,day:+d,times:o.t||"",note:o.note||""}],"store,month,staff_id,day"));
+  else task(()=>del("att_override",{store,month,staff_id:id,day:+d}));
+}
+async function switchTo(store,month){
+  await flushAll();
+  st.store=store;st.month=month;$("#month").value=month;await load();
+}
+
+/* ---------- ① staff ---------- */
+const allPeople=()=>({...(st.punch?.people||{}),...(st.feedme?.people||{})});
+function punchNames(){return Object.keys(allPeople())}
+function renderStaff(){
+  const pn=punchNames();
+  const opts=cur=>{const all=[...new Set([...pn,...(cur?[cur]:[])])];
+    return '<option value="">（未配对）</option>'+all.map(n=>`<option ${n===cur?"selected":""} value="${esc(n)}">${esc(n)}${pn.includes(n)?"":"（本月文件没有）"}</option>`).join("")};
+  main.innerHTML=`<div class="pane"><h2>${STORE[st.store]} 员工名单</h2>
+  <p class="hint">左边填排班表上的名字，右边选打卡机里对应的名字。名单每间店存一份，每个月共用。「打卡方式」：有些人休息时间不打卡，只打上班和放工，就选「只打上下班」；只有周末这样打的选「周末只打上下班」。先上传打卡文件，右边才有名字可以选。</p>
+  ${st.staff.length?`<div class="scroll"><table><thead><tr><th style="width:30%">排班表名字</th><th>打卡机名字</th><th>第二个打卡机名字<br><span style="font-weight:400">（同一人登记两次才填）</span></th><th>打卡方式</th><th></th></tr></thead><tbody>
+  ${st.staff.map((s,i)=>`<tr data-i="${i}"><td><input class="t" data-f="name" value="${esc(s.name)}" aria-label="排班表名字"></td>
+   <td><select class="t" data-f="punch" aria-label="打卡机名字">${opts(s.punch)}</select></td>
+   <td><select class="t" data-f="punch2" aria-label="第二个打卡机名字">${opts(s.punch2)}</select></td>
+   <td><select class="t" data-f="mode" aria-label="打卡方式">${[["","正常（休息也打卡）"],["io","只打上下班"],["weio","周末只打上下班"]].map(([v,l])=>`<option value="${v}" ${(s.mode||"")===v?"selected":""}>${l}</option>`).join("")}</select></td>
+   <td style="white-space:nowrap"><button class="btn" data-a="up" aria-label="上移" ${i?"":"disabled"}>↑</button> <button class="btn" data-a="del">删除</button></td></tr>`).join("")}
+  </tbody></table></div>`:'<p class="empty">还没有员工。可以一个一个加，或者先在 ③ 上传打卡文件，再按「从打卡文件导入名字」。</p>'}
+  <div class="row" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
+   <button class="btn pri" data-a="add">＋ 加一位员工</button>
+   <button class="btn" data-a="import" ${pn.length?"":"disabled"}>从打卡文件导入名字</button></div></div>`;
+}
+main.addEventListener("input",e=>{
+  if(!canEdit)return;
+  const tr=e.target.closest("tr[data-i]");
+  if(st.tab==="staff"&&tr&&e.target.dataset.f){st.staff[+tr.dataset.i][e.target.dataset.f]=e.target.value;save("staff")}
+});
+main.addEventListener("change",e=>{
+  if(e.target.id==="onlyOpen"){st.onlyOpen=e.target.checked;render();return}
+  if(!canEdit)return;
+  if(st.tab==="staff"&&["punch","punch2","mode"].includes(e.target.dataset.f)){const tr=e.target.closest("tr");st.staff[+tr.dataset.i][e.target.dataset.f]=e.target.value;save("staff",0)}
+  if(e.target.id==="file")readFile(e.target.files[0]);
+});
+
+/* ---------- ② roster ---------- */
+function renderRoster(){
+  if(!st.staff.length){main.innerHTML='<div class="pane"><h2>排班表</h2><p class="empty">请先在 ① 员工名单加入员工。</p></div>';return}
+  const N=nDays(),wd=["日","一","二","三","四","五","六"];
+  const head=Array.from({length:N},(_,i)=>{const d=dateOf(i+1),w=d.getDay();return`<th class="${w===0||w===6?"we":""}">${i+1}<br>${wd[w]}</th>`}).join("");
+  const rows=st.staff.map(s=>{const c=st.roster.codes[s.id]||[];
+    return`<tr><td class="nm">${esc(s.name||"（没名字）")}</td>${Array.from({length:N},(_,i)=>{const v=c[i]||"",w=dateOf(i+1).getDay();
+      return`<td class="c ${v?"k-"+esc(v):"k-x "+(w===0||w===6?"we":"")}" data-id="${esc(s.id)}" data-d="${i}">${esc(v)}</td>`}).join("")}</tr>`}).join("");
+  const sh=(k,lab)=>{const s=SHIFTS[k];const a=s.wd.map(x=>x.join("–")).join(" / "),b=s.we.map(x=>x.join("–")).join(" / ");
+    return`<div><b>${k}</b> ${lab}：${a===b?a:"平日 "+a+"；周末 "+b}</div>`};
+  main.innerHTML=`<div class="pane"><h2>${STORE[st.store]} ${st.month} 排班表</h2>
+  <p class="hint">${canEdit?"先选上面的代码，再点格子；按住拖过去可以一次填一整排。改动会自动保存。":"只读：这个帐号只能查看，不能修改。"}</p>
+  <div class="pal">${CODES.map(k=>`<button class="k-${esc(k)} ${st.paint===k?"on":""}" data-p="${esc(k)}">${esc(k)}</button>`).join("")}
+   <button class="k-x ${st.paint===""?"on":""}" data-p="" style="border-color:${st.paint===""?"":"var(--line)"}">清除</button></div>
+  <div class="scroll"><table class="grid" id="grid"><thead><tr><th class="nm">员工</th>${head}</tr></thead><tbody>${rows}</tbody></table></div>
+  <div class="legend">${sh("A","早班/晚班")}${sh("B","午班/晚班")}${sh("C1","周末班（经理）")}${sh("C2","周末班")}${sh("F","Fullday，顶班")}${sh("FD","Fullday，固定全天班")}
+   <div><b>O</b> 休息　<b>AL</b> 年假　<b>UL</b> 无薪假　<b>MC</b> 病假　<b>PH</b> 公共假期　<b>½</b> 半天（自行核对）</div></div>
+  <p style="margin-top:16px"><button class="btn" data-a="clear">${st.clearArm?"再按一次确定清空":"清空本月排班"}</button></p></div>`;
+}
+let painting=false;
+function paintCell(td){
+  const id=td.dataset.id,d=+td.dataset.d,v=st.paint;
+  const arr=st.roster.codes[id]||(st.roster.codes[id]=Array(31).fill(""));
+  if(arr[d]===v)return;arr[d]=v;td.textContent=v;
+  const w=dateOf(d+1).getDay();td.className="c "+(v?"k-"+v:"k-x "+(w===0||w===6?"we":""));
+}
+main.addEventListener("pointerdown",e=>{if(!canEdit)return;const td=e.target.closest("td.c");if(!td)return;painting=true;paintCell(td);e.preventDefault()});
+main.addEventListener("pointerover",e=>{if(!painting)return;const td=e.target.closest("td.c");if(td)paintCell(td)});
+addEventListener("pointerup",()=>{if(painting){painting=false;save("roster")}});
+
+/* ---------- ③ punch file ---------- */
+function renderPunch(){
+  const p=st.punch,fm=st.feedme,pn=punchNames(),P=allPeople(),mapped=new Set(st.staff.flatMap(s=>[s.punch,s.punch2]).filter(Boolean));
+  main.innerHTML=`<div class="pane"><h2>${STORE[st.store]} 打卡记录</h2>
+  <p class="hint">上传打卡机导出的 .xls 文件。两间店的格式都认得；文件是哪个月份，就会存到那个月。</p>
+  <p><input type="file" id="file" accept=".xls,.xlsx,.xml" class="btn" style="padding:8px"></p>
+  ${p?`<p class="hint">打卡机文件：${esc(p.file)}（${esc(p.year)} 年 ${esc(p.month)} 月 · ${esc(p.format)}）</p>`:'<p class="hint">这个月还没有打卡机文件。</p>'}
+  <h2 style="margin-top:20px">FeedMe 打卡</h2>
+  <p class="hint">在 FeedMe 后台打开打卡记录，把整个表格（名字、Clock In、Clock Out）拉选、复制，贴在下面再按「读取」。读到的名字前面会加「FeedMe」，在 ① 员工名单配对就可以。</p>
+  <textarea id="fmText" class="t" style="min-height:120px;padding:8px" placeholder="在这里贴上 FeedMe 的打卡记录"></textarea>
+  <p style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><button class="btn pri" data-a="fm">读取</button>${fm?'<button class="btn" data-a="fmclear">'+(st.fmArm?"再按一次确定清除":"清除这个月的 FeedMe 资料")+"</button>":""}</p>
+  <div id="fmMsg"></div>
+  ${fm?`<p class="hint">已有 FeedMe 资料：${esc(fm.year)} 年 ${esc(fm.month)} 月，${Object.keys(fm.people).length} 人。再贴一次会合并进去（同一个人会用新贴的资料）。</p>`:""}
+  ${pn.length?`<div class="kpis"><div class="kpi"><b>${pn.length}</b><span>打卡记录里的名字</span></div>
+   <div class="kpi"><b>${pn.filter(n=>!mapped.has(n)).length}</b><span>还没配对到名单</span></div></div>
+   <div class="scroll"><table><thead><tr><th>打卡名字</th><th class="n">有打卡的天数</th><th>名单</th></tr></thead><tbody>
+   ${pn.map(n=>{const s=st.staff.find(x=>x.punch===n||x.punch2===n);return`<tr><td>${esc(n)}</td><td class="n">${Object.keys(P[n]).length}</td><td>${s?esc(s.name):'<span class="bad">未配对</span>'}</td></tr>`}).join("")}
+   </tbody></table></div>`:""}</div>`;
+}
+async function readFeedme(){
+  const box=$("#fmMsg"),txt=$("#fmText").value;
+  const f=parseFeedme(txt);
+  if(!f||!Object.keys(f.people).length){box.innerHTML='<p class="msg">读不到打卡记录。请确认贴上的内容有名字和「2026-11-01 04:26 pm」这样的时间。</p>';return}
+  const m=f.year+"-"+String(f.month).padStart(2,"0");
+  if(m!==st.month)await switchTo(st.store,m);
+  const old=st.feedme&&st.feedme.year===f.year&&st.feedme.month===f.month?st.feedme.people:{};
+  st.feedme={year:f.year,month:f.month,people:{...old,...f.people}};save("feedme",0);render();
+  $("#fmMsg").innerHTML='<p class="msg">读到 '+Object.keys(f.people).length+" 人："+Object.keys(f.people).map(esc).join("、")+"</p>";
+}
+async function readFile(f){
+  if(!f)return;
+  if(!window.XLSX){setSave("读取工具没有载入，请重新打开页面");return}
+  try{
+    const wb=XLSX.read(await f.arrayBuffer(),{type:"array"});
+    const p=parseWorkbook(XLSX,wb);
+    if(!p||!Object.keys(p.people).length){main.querySelector(".hint").insertAdjacentHTML("afterend",'<p class="msg">这个文件看不懂：找不到员工打卡资料。请确认是打卡机导出的原始文件。</p>');return}
+    p.file=f.name;
+    const m=p.year+"-"+String(p.month).padStart(2,"0");
+    if(p.year&&m!==st.month)await switchTo(st.store,m);
+    st.punch=p;save("punch",0);render();
+  }catch(e){main.querySelector(".hint").insertAdjacentHTML("afterend",'<p class="msg">读取失败：'+esc(e.message||e)+'</p>')}
+}
+
+/* ---------- ④ results ---------- */
+function compute(){
+  const N=nDays(),out=[],people=allPeople();
+  for(const s of st.staff){
+    const codes=st.roster.codes[s.id]||[],days=[],sum={s,work:0,late:0,lateMin:0,ded:0,early:0,earlyMin:0,back:0,backMin:0,flag:0,rev:0,F:0,FD:0,AL:0,MC:0,UL:0,PH:0,O:0,hours:0};
+    const ra=s.punch?people[s.punch]:null,rb=s.punch2?people[s.punch2]:null;let rec=ra||rb;
+    if(ra&&rb){rec={};for(const d of new Set([...Object.keys(ra),...Object.keys(rb)])){
+      if(ra[d]&&rb[d])rec[d]={t:[...ra[d].t,...rb[d].t],slots:null,merged:true};else rec[d]=ra[d]||rb[d]}}
+    for(let d=1;d<=N;d++){
+      const code=codes[d-1]||"";
+      const o=(st.roster.ovr[s.id]||{})[d];const ev=evalDay(code,dateOf(d),rec?rec[d]:null,o,s.mode);ev.d=d;
+      if(ev.status==="review"&&o&&o.note&&!o.t){ev.status="checked";ev.ovr=true}days.push(ev);
+      if(code in sum&&code!=="s")sum[code]++;
+      if(ev.status==="review")sum.rev++;
+      if(ev.status==="ok"){sum.work++;sum.hours+=ev.hours;if(ev.late>0){sum.late++;sum.lateMin+=ev.late}sum.ded+=ev.deduct;
+        if(ev.early>0){sum.early++;sum.earlyMin+=ev.early}if(ev.backLate>0){sum.back++;sum.backMin+=ev.backLate}if(ev.flag)sum.flag++}
+    }
+    out.push({s,days,sum,noPunch:!s.punch&&!s.punch2,missing:(s.punch||s.punch2)&&!rec})
+  }
+  return out
+}
+const slotsHtml=ev=>{
+  if(ev.slots)return`<div class="slots">${["早上进","早上出","下午进","下午出","加班进","加班出"].map((l,i)=>`<i class="${ev.slots[i]?"":"e"}" title="${l}">${esc(ev.slots[i]||"—")}</i>`).join("")}</div>`;
+  if(ev.fm)return`<div class="slots">${ev.fm.map(x=>`<i>${esc(x)}</i>`).join("")}</div>`;
+  return ev.raw.length?`<div class="slots">${ev.raw.map(t=>`<i>${esc(t)}</i>`).join("")}</div>`:'<span class="tag">没有打卡</span>'};
+function renderResult(){
+  if(!st.punch&&!st.feedme){main.innerHTML='<div class="pane"><h2>对账结果</h2><p class="empty">这个月还没有打卡记录，请先到 ③ 上传。</p></div>';return}
+  const R=compute();
+  const items=[];R.forEach(r=>r.days.forEach(ev=>{if(ev.status==="review"||ev.ovr)items.push({r,ev})}));
+  const open=items.filter(x=>x.ev.status==="review");
+  const tot=R.reduce((a,r)=>(a.late+=r.sum.late+r.sum.back,a.ded+=r.sum.ded,a.F+=r.sum.F,a.early+=r.sum.early,a.flag+=r.sum.flag,a),{late:0,ded:0,F:0,early:0,flag:0});
+  const fl=[];R.forEach(r=>r.days.forEach(ev=>{if(ev.status==="ok"&&ev.flag)fl.push({r,ev})}));
+  const unm=R.filter(r=>r.noPunch||r.missing);
+  const shown=st.onlyOpen?open:items;
+  main.innerHTML=`<div class="pane"><h2>${STORE[st.store]} ${st.month} 对账结果</h2>
+  <p class="hint">打卡次数不对、时间顺序乱跳、没打卡的日子都不会自动处理，列在「待核对」给你看。你核对后可以填正确的打卡时间，程序再重新计算。</p>
+  ${unm.length?`<p class="msg">这些员工没有对到打卡资料，所以没有计算：${unm.map(r=>esc(r.s.name)+(r.noPunch?"（未配对）":"（本月文件里没有）")).join("、")}</p>`:""}
+  <div class="kpis"><div class="kpi"><b>${open.length}</b><span>天待核对</span></div>
+   <div class="kpi"><b>${tot.late}</b><span>次迟到（含休息迟回）</span></div>
+   <div class="kpi"><b>RM${tot.ded}</b><span>扣 BONUS 合计</span></div>
+   <div class="kpi"><b>${tot.early}</b><span>次早退</span></div>
+   <div class="kpi"><b>${tot.flag}</b><span>次提早超过 10 分钟</span></div>
+   <div class="kpi"><b>${tot.F}</b><span>天 F 顶班</span></div></div>
+  <p><button class="btn pri" data-a="export">下载 Excel 报表</button> <span id="exmsg" class="hint"></span></p>
+  <h2 style="margin-top:18px">待核对</h2>
+  <p class="hint"><label><input type="checkbox" id="onlyOpen" ${st.onlyOpen?"checked":""}> 只看还没处理的</label>（已更正 ${items.length-open.length} 天）</p>
+  ${shown.length?shown.map(({r,ev})=>{const o=(st.roster.ovr[r.s.id]||{})[ev.d]||{};
+   return`<div class="rv ${ev.status!=="review"?"done":""}" data-id="${esc(r.s.id)}" data-d="${ev.d}">
+    <div><div class="who">${esc(r.s.name)}</div><div>${ev.d}号（${ev.wd}）· 排班 <b>${esc(ev.code||"空白")}</b></div>
+     <div class="iss">${ev.status==="ok"?"已更正 ✓":ev.status==="checked"?"已核对 ✓（"+esc(ev.issue)+"）":esc(ev.issue)}</div></div>
+    <div><div class="hint" style="margin:0">打卡机记录</div>${slotsHtml(ev)}</div>
+    <div><div class="row"><input class="t" data-o="t" placeholder="正确时间，如 10:02 15:00 16:40 22:00" value="${esc(o.t||"")}" style="flex:2 1 220px">
+     <input class="t" data-o="note" placeholder="备注（只填备注＝标记已核对）" value="${esc(o.note||"")}" style="flex:1 1 120px"></div>
+     <div class="row" style="margin-top:6px"><button class="btn pri" data-a="ovr">保存更正</button>${o.t||o.note?'<button class="btn" data-a="unovr">清除更正</button>':""}</div></div></div>`}).join("")
+   :'<p class="empty">没有需要核对的日子。</p>'}
+  <h2 style="margin-top:22px">提早超过 10 分钟</h2>
+  <p class="hint">休息时提早打卡出去，或放工提早打卡，超过 10 分钟的都列在这里。</p>
+  ${fl.length?`<div class="scroll"><table class="stack"><thead><tr><th>员工</th><th>日期</th><th>排班</th><th>应打卡</th><th>实际打卡</th><th>备注</th></tr></thead><tbody>${fl.map(({r,ev})=>`<tr><td>${esc(r.s.name)}</td><td>${ev.d}号（${ev.wd}）</td><td>${esc(ev.code)}</td><td>${esc(ev.plan)}</td><td>${esc(ev.t.join("  "))}</td><td class="bad">${esc(ev.flag)}</td></tr>`).join("")}</tbody></table></div>`:'<p class="empty">没有。</p>'}
+  <h2 style="margin-top:22px">每人汇总</h2>
+  <div class="scroll"><table><thead><tr><th>员工</th><th class="n">上班天数</th><th class="n">迟到次数</th><th class="n">迟到分钟</th><th class="n">扣 BONUS</th><th class="n">早退次数</th><th class="n">休息迟回</th><th class="n">提早＞10分</th><th class="n">待核对</th><th class="n">F</th><th class="n">FD</th><th class="n">AL</th><th class="n">MC</th><th class="n">UL</th><th class="n">工作时数</th></tr></thead><tbody>
+  ${R.map(({s,sum})=>`<tr><td>${esc(s.name)}</td><td class="n">${sum.work}</td><td class="n">${sum.late}</td><td class="n">${sum.lateMin}</td><td class="n">${sum.ded?"RM"+sum.ded:"—"}</td><td class="n">${sum.early}</td><td class="n">${sum.back}</td><td class="n ${sum.flag?"bad":""}">${sum.flag}</td><td class="n ${sum.rev?"bad":""}">${sum.rev}</td><td class="n">${sum.F}</td><td class="n">${sum.FD}</td><td class="n">${sum.AL}</td><td class="n">${sum.MC}</td><td class="n">${sum.UL}</td><td class="n">${sum.hours.toFixed(1)}</td></tr>`).join("")}
+  </tbody></table></div>
+  <h2 style="margin-top:22px">每日明细</h2>
+  ${R.map(({s,days})=>`<details><summary>${esc(s.name)}</summary><div class="scroll"><table><thead><tr><th>日期</th><th>排班</th><th>应打卡</th><th>实际打卡</th><th class="n">迟到</th><th class="n">扣</th><th class="n">早退</th><th class="n">休息迟回</th><th>状态</th></tr></thead><tbody>
+   ${days.filter(e=>e.code||e.raw.length).map(e=>`<tr><td>${e.d}（${e.wd}）</td><td>${esc(e.code||"—")}</td><td>${esc(e.plan||"")}</td><td>${esc((e.t||e.raw).join("  "))}${e.ovr?' <span class="tag">已更正</span>':""}</td>
+    <td class="n">${e.late?e.late+" 分":""}</td><td class="n">${e.deduct?"RM"+e.deduct:""}</td><td class="n">${e.early?e.early+" 分":""}</td><td class="n">${e.backLate?e.backLate+" 分":""}</td>
+    <td>${e.status==="review"?'<span class="bad">'+esc(e.issue)+"</span>":e.status==="checked"?"已核对："+esc(e.note):e.status==="off"?"休息":e.status==="ok"?(e.flag?'<span class="bad">'+esc(e.flag)+"</span>":"✓"):""}</td></tr>`).join("")}
+   </tbody></table></div></details>`).join("")}</div>`;
+}
+function exportXlsx(){
+  const R=compute(),m=$("#exmsg");
+  const sum=[["员工","打卡机名字","上班天数","迟到次数","迟到分钟","扣BONUS(RM)","早退次数","早退分钟","休息迟回次数","休息迟回分钟","提早超过10分次数","待核对天数","F","FD","AL","MC","UL","PH","O","工作时数"]];
+  R.forEach(({s,sum:x})=>sum.push([s.name,[s.punch,s.punch2].filter(Boolean).join(" + "),x.work,x.late,x.lateMin,x.ded,x.early,x.earlyMin,x.back,x.backMin,x.flag,x.rev,x.F,x.FD,x.AL,x.MC,x.UL,x.PH,x.O,+x.hours.toFixed(2)]));
+  const det=[["员工","日期","星期","排班","应打卡","实际打卡","已更正","上班迟到(分)","休息迟回(分)","扣BONUS(RM)","休息提早出(分)","放工提早(分)","工作时数","状态","特别备注","备注"]];
+  const fla=[["员工","日期","星期","排班","应打卡","实际打卡","备注"]];
+  const rev=[["员工","日期","星期","排班","打卡机记录","问题","更正时间","备注"]];
+  R.forEach(({s,days})=>days.forEach(e=>{if(!e.code&&!e.raw.length)return;
+    const ds=st.month+"-"+String(e.d).padStart(2,"0");
+    det.push([s.name,ds,e.wd,e.code,e.plan||"",(e.t||e.raw).join(" "),e.ovr?"是":"",e.late||"",e.backLate||"",e.deduct||"",e.breakEarly||"",e.early||"",e.hours?+e.hours.toFixed(2):"",e.status==="review"?e.issue:e.status==="checked"?"已核对："+e.issue:e.status==="off"?"休息":"OK",e.flag||"",e.note||""]);
+    if(e.status==="ok"&&e.flag)fla.push([s.name,ds,e.wd,e.code,e.plan,e.t.join(" "),e.flag]);
+    if(e.status==="review"||e.ovr){const o=(st.roster.ovr[s.id]||{})[e.d]||{};rev.push([s.name,ds,e.wd,e.code,(e.slots||e.raw).map(x=>x||"—").join(" "),e.status==="review"?e.issue:e.status==="checked"?"已核对："+e.issue:"已更正",o.t||"",o.note||""])}}));
+  const wb=XLSX.utils.book_new();
+  [["汇总",sum],["待核对",rev],["提早超过10分",fla],["每日明细",det]].forEach(([n,a])=>{const ws=XLSX.utils.aoa_to_sheet(a);ws["!cols"]=a[0].map((_,i)=>({wch:i<1?14:i===4||i===5?24:10}));XLSX.utils.book_append_sheet(wb,ws,n)});
+  try{
+    const buf=XLSX.write(wb,{bookType:"xlsx",type:"array"});
+    const blob=new Blob([buf],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});
+    const url=URL.createObjectURL(blob),a=document.createElement("a");
+    a.href=url;a.download=STORE[st.store]+" 排班打卡对账 "+st.month+".xlsx";document.body.appendChild(a);a.click();a.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),2000);m.textContent="已下载";
+  }catch(e){m.textContent="下载失败："+((e&&e.message)||"")}
+}
+
+/* ---------- shell ---------- */
+function lock(){ // 只读帐号:所有会改资料的输入框和按钮都不能按(切换分页、只看还没处理的、下载报表照常可用)
+  main.querySelectorAll("input,select,textarea,button").forEach(el=>{
+    if(el.id==="onlyOpen"||el.dataset.a==="export")return;
+    el.disabled=true});
+}
+function render(){
+  document.querySelectorAll("#stores button").forEach(b=>b.classList.toggle("on",b.dataset.s===st.store));
+  document.querySelectorAll("#tabs button").forEach(b=>b.classList.toggle("on",b.dataset.t===st.tab));
+  if(!st.loaded){main.innerHTML='<p class="empty">载入中…</p>';return}
+  ({staff:renderStaff,roster:renderRoster,punch:renderPunch,result:renderResult})[st.tab]();
+  if(!canEdit)lock();
+}
+main.addEventListener("click",e=>{
+  const p=e.target.closest("[data-p]");if(p){if(!canEdit)return;st.paint=p.dataset.p;render();return}
+  const b=e.target.closest("[data-a]");if(!b)return;const a=b.dataset.a;
+  if(a==="export"){exportXlsx();return}
+  if(!canEdit)return;
+  if(a==="add"){st.staff.push({id:uid(),name:"",punch:"",punch2:"",mode:""});save("staff",0);render();main.querySelector("tr:last-child input")?.focus()}
+  if(a==="import"){const have=new Set(st.staff.flatMap(s=>[s.punch,s.punch2]));punchNames().filter(n=>!have.has(n)).forEach(n=>st.staff.push({id:uid(),name:n,punch:n,punch2:"",mode:""}));save("staff",0);render()}
+  if(a==="del"||a==="up"){const i=+b.closest("tr").dataset.i;
+    if(a==="up"){[st.staff[i-1],st.staff[i]]=[st.staff[i],st.staff[i-1]];save("staff",0);render()}
+    else if(b.dataset.arm){const id=st.staff[i].id;st.staff.splice(i,1);delete st.roster.codes[id];delete st.roster.ovr[id];task(()=>del("att_staff",{id}));render()}else{b.dataset.arm=1;b.textContent="确定删除？"}}
+  if(a==="clear"){if(st.clearArm){st.roster.codes={};st.clearArm=false;const store=st.store,month=st.month;task(()=>del("att_roster",{store,month}))}else st.clearArm=true;render()}
+  if(a==="ovr"||a==="unovr"){const box=b.closest(".rv"),id=box.dataset.id,d=box.dataset.d;
+    const o=st.roster.ovr[id]||(st.roster.ovr[id]={});
+    if(a==="unovr")delete o[d];else{const t=box.querySelector('[data-o="t"]').value.trim(),n=box.querySelector('[data-o="note"]').value.trim();if(t||n)o[d]={t,note:n};else delete o[d]}
+    saveOvr(id,d);render()}
+  if(a==="fm")readFeedme();
+  if(a==="fmclear"){if(st.fmArm){st.fmArm=false;st.feedme=null;const store=st.store,month=st.month;task(()=>del("att_punch",{store,month,source:"feedme"}));render()}else{st.fmArm=true;render()}}
+});
+$("#stores").addEventListener("click",e=>{const b=e.target.closest("button");if(b&&b.dataset.s!==st.store)switchTo(b.dataset.s,st.month)});
+$("#tabs").addEventListener("click",e=>{const b=e.target.closest("button");if(b){st.tab=b.dataset.t;st.clearArm=false;render()}});
+$("#month").value=st.month;
+$("#month").addEventListener("change",e=>{if(e.target.value)switchTo(st.store,e.target.value)});
+$("#logout").addEventListener("click",async()=>{await flushAll();await sb.auth.signOut();showLogin()});
+window.addEventListener("beforeunload",e=>{if(inflight||Object.keys(timers).length){e.preventDefault();e.returnValue=""}});
+start();
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,5 @@
+{
+  "rewrites": [
+    { "source": "/attendance-reconcile", "destination": "/attendance-reconcile.html" }
+  ]
+}

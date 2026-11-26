@@ -263,6 +263,55 @@ create table public.employee_changes (
 );
 
 -- ============================================================
+-- 11. 排班打卡对账(独立页面 /attendance-reconcile,有自己的员工名单,不读 employees 表)
+-- ============================================================
+-- 员工名单(每间店一份)
+create table public.att_staff (
+  id uuid primary key default gen_random_uuid(),
+  store text not null check (store in ('fo','cs')),
+  sort_order int not null default 0,
+  name text not null default '',
+  punch_name text,
+  punch_name2 text,
+  punch_mode text not null default '' check (punch_mode in ('','io','weio')),
+  created_at timestamptz default now()
+);
+
+-- 排班表:每位员工每个月一行,codes 是长度 31 的阵列,空格为 ''
+create table public.att_roster (
+  store text not null,
+  month text not null,              -- 'YYYY-MM'
+  staff_id uuid not null references public.att_staff(id) on delete cascade,
+  codes jsonb not null default '[]',
+  updated_at timestamptz default now(),
+  primary key (store, month, staff_id)
+);
+
+-- 待核对的更正/备注
+create table public.att_override (
+  store text not null,
+  month text not null,
+  staff_id uuid not null references public.att_staff(id) on delete cascade,
+  day int not null check (day between 1 and 31),
+  times text not null default '',   -- '10:02 15:00 16:40 22:00'
+  note text not null default '',
+  updated_at timestamptz default now(),
+  primary key (store, month, staff_id, day)
+);
+
+-- 打卡资料(解析后的结果):每间店每个月,打卡机一份、FeedMe 一份
+create table public.att_punch (
+  store text not null,
+  month text not null,
+  source text not null check (source in ('machine','feedme')),
+  file_name text,
+  format text,
+  people jsonb not null,
+  uploaded_at timestamptz default now(),
+  primary key (store, month, source)
+);
+
+-- ============================================================
 -- RLS:所有业务表一律 admin 全权限、boss 只读
 -- ============================================================
 do $$
@@ -271,7 +320,8 @@ declare
 begin
   foreach t in array array[
     'employees','payroll_records','mc_claims','loan_records',
-    'attendance_late','attendance_ot','leave_records','leave_carry','ph_records','employee_changes'
+    'attendance_late','attendance_ot','leave_records','leave_carry','ph_records','employee_changes',
+    'att_staff','att_roster','att_override','att_punch'
   ]
   loop
     execute format('alter table public.%I enable row level security;', t);

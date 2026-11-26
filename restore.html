@@ -43,7 +43,11 @@ var TABLES = [
   { key:'leave_records', label:'7. 请假记录 leave_records', numeric:['days'], date:['start_date','end_date'] },
   { key:'leave_carry', label:'8. 年假结转 leave_carry', numeric:['days'], date:[] },
   { key:'ph_records', label:'9. PH假期记录 ph_records', numeric:['days'], date:[] },
-  { key:'employee_changes', label:'10. 员工变更记录 employee_changes(要在员工资料之后还原)', numeric:[], date:['effective_date'] }
+  { key:'employee_changes', label:'10. 员工变更记录 employee_changes(要在员工资料之后还原)', numeric:[], date:['effective_date'] },
+  { key:'att_staff', label:'11. 排班对账员工名单 att_staff(要比 12-14 先还原)', numeric:['sort_order'], date:[] },
+  { key:'att_roster', label:'12. 排班表 att_roster', numeric:[], date:[], json:['codes'] },
+  { key:'att_override', label:'13. 排班对账更正 att_override', numeric:['day'], date:[] },
+  { key:'att_punch', label:'14. 打卡资料 att_punch', numeric:[], date:[], json:['people'] }
 ];
 
 (async function(){
@@ -111,6 +115,7 @@ function cleanRow(obj, config){
     var v = obj[k];
     if(v === '' || v === undefined){ out[k] = null; return; }
     if(config.numeric.indexOf(k)>-1){ out[k] = Number(v); return; }
+    if(config.json && config.json.indexOf(k)>-1){ try{ out[k] = JSON.parse(v); }catch(e){ out[k] = v; } return; } // jsonb 栏位:CSV 里是文字,要转回 JSON
     out[k] = v;
   });
   return out;
