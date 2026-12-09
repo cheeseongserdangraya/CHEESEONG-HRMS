@@ -328,7 +328,9 @@ async function readFile(f){
 
 /* ---------- ④ results ---------- */
 function compute(){
-  const N=nDays(),out=[],people=allPeople();
+  // 只算到今天为止:本月排班可以提早排好,但还没到的日子不列出来(过去的月份算整个月,未来的月份不算)
+  const t=new Date(),cur=t.getFullYear()+"-"+String(t.getMonth()+1).padStart(2,"0");
+  const N=st.month===cur?Math.min(nDays(),t.getDate()):st.month>cur?0:nDays(),out=[],people=allPeople();
   for(const s of st.staff){
     const codes=st.roster.codes[s.id]||[],days=[],sum={s,work:0,late:0,lateMin:0,ded:0,early:0,earlyMin:0,back:0,backMin:0,flag:0,rev:0,F:0,FD:0,AL:0,MC:0,UL:0,PH:0,O:0,hours:0};
     const ra=s.punch?people[s.punch]:null,rb=s.punch2?people[s.punch2]:null;let rec=ra||rb;
