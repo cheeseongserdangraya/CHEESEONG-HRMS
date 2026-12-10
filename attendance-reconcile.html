@@ -120,7 +120,7 @@ const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&
 const STORE={fo:"FIRST ONE",cs:"CS FIRST ONE"};
 const now=new Date();
 const st={store:"fo",month:now.getFullYear()+"-"+String(now.getMonth()+1).padStart(2,"0"),tab:"roster",
-  staff:[],roster:{codes:{},ovr:{}},punch:null,feedme:null,paint:"A",onlyOpen:true,loaded:false};
+  staff:[],roster:{codes:{},ovr:{}},punch:null,feedme:null,paint:"A",onlyOpen:true,revStaff:"",loaded:false};
 let canEdit=false;
 const nDays=()=>{const[y,m]=st.month.split("-").map(Number);return new Date(y,m,0).getDate()};
 const dateOf=d=>{const[y,m]=st.month.split("-").map(Number);return new Date(y,m-1,d)};
@@ -218,7 +218,7 @@ function saveOvr(id,d){
 }
 async function switchTo(store,month){
   await flushAll();
-  st.store=store;st.month=month;$("#month").value=month;await load();
+  st.store=store;st.month=month;st.revStaff="";$("#month").value=month;await load();
 }
 
 /* ---------- ① staff ---------- */
@@ -248,6 +248,7 @@ main.addEventListener("input",e=>{
 });
 main.addEventListener("change",e=>{
   if(e.target.id==="onlyOpen"){st.onlyOpen=e.target.checked;render();return}
+  if(e.target.id==="revStaff"){st.revStaff=e.target.value;render();return}
   if(!canEdit)return;
   if(st.tab==="staff"&&["punch","punch2","mode"].includes(e.target.dataset.f)){const tr=e.target.closest("tr");st.staff[+tr.dataset.i][e.target.dataset.f]=e.target.value;save("staff",0)}
   if(e.target.id==="file")readFile(e.target.files[0]);
@@ -365,7 +366,11 @@ function renderResult(){
   const tot=R.reduce((a,r)=>(a.late+=r.sum.late+r.sum.back,a.ded+=r.sum.ded,a.F+=r.sum.F,a.early+=r.sum.early,a.flag+=r.sum.flag,a),{late:0,ded:0,F:0,early:0,flag:0});
   const fl=[];R.forEach(r=>r.days.forEach(ev=>{if(ev.status==="ok"&&ev.flag)fl.push({r,ev})}));
   const unm=R.filter(r=>r.noPunch||r.missing);
-  const shown=st.onlyOpen?open:items;
+  if(st.revStaff&&!R.some(r=>r.s.id===st.revStaff))st.revStaff="";
+  const pool=st.onlyOpen?open:items;
+  const shown=st.revStaff?pool.filter(x=>x.r.s.id===st.revStaff):pool;
+  const cnt=id=>pool.filter(x=>x.r.s.id===id).length;
+  const staffOpts='<option value="">全部员工（'+pool.length+'）</option>'+R.filter(r=>cnt(r.s.id)||r.s.id===st.revStaff).map(r=>`<option value="${esc(r.s.id)}" ${r.s.id===st.revStaff?"selected":""}>${esc(r.s.name)}（${cnt(r.s.id)}）</option>`).join("");
   main.innerHTML=`<div class="pane"><h2>${STORE[st.store]} ${st.month} 对账结果</h2>
   <p class="hint">打卡次数不对、时间顺序乱跳、没打卡的日子都不会自动处理，列在「待核对」给你看。你核对后可以填正确的打卡时间，程序再重新计算。</p>
   ${unm.length?`<p class="msg">这些员工没有对到打卡资料，所以没有计算：${unm.map(r=>esc(r.s.name)+(r.noPunch?"（未配对）":"（本月文件里没有）")).join("、")}</p>`:""}
@@ -377,7 +382,7 @@ function renderResult(){
    <div class="kpi"><b>${tot.F}</b><span>天 F 顶班</span></div></div>
   <p><button class="btn pri" data-a="export">下载 Excel 报表</button> <span id="exmsg" class="hint"></span></p>
   <h2 style="margin-top:18px">待核对</h2>
-  <p class="hint"><label><input type="checkbox" id="onlyOpen" ${st.onlyOpen?"checked":""}> 只看还没处理的</label>（已更正 ${items.length-open.length} 天）</p>
+  <p class="hint"><label><input type="checkbox" id="onlyOpen" ${st.onlyOpen?"checked":""}> 只看还没处理的</label>（已更正 ${items.length-open.length} 天）　<select id="revStaff" style="width:auto;display:inline-block">${staffOpts}</select></p>
   ${shown.length?shown.map(({r,ev})=>{const o=(st.roster.ovr[r.s.id]||{})[ev.d]||{};
    return`<div class="rv ${ev.status!=="review"?"done":""}" data-id="${esc(r.s.id)}" data-d="${ev.d}">
     <div><div class="who">${esc(r.s.name)}</div><div>${ev.d}号（${ev.wd}）· 排班 <b>${esc(ev.code||"空白")}</b>${planOf(ev,r.s.mode)?" · 应打卡 "+esc(planOf(ev,r.s.mode)):""}</div>
@@ -427,7 +432,7 @@ function exportXlsx(){
 /* ---------- shell ---------- */
 function lock(){ // 只读帐号:所有会改资料的输入框和按钮都不能按(切换分页、只看还没处理的、下载报表照常可用)
   main.querySelectorAll("input,select,textarea,button").forEach(el=>{
-    if(el.id==="onlyOpen"||el.dataset.a==="export")return;
+    if(el.id==="onlyOpen"||el.id==="revStaff"||el.dataset.a==="export")return;
     el.disabled=true});
 }
 function render(){
