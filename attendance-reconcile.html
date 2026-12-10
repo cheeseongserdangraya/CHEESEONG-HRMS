@@ -349,6 +349,10 @@ function compute(){
   }
   return out
 }
+// 应打卡时间(只用来显示):对得上的日子 evalDay 会给 plan;有问题的日子它不给,这里按排班代码补上
+const planOf=(ev,mode)=>{if(ev.plan)return ev.plan;const sh=SHIFTS[ev.code];if(!sh)return"";
+  const segs=sh[ev.we?"we":"wd"],io=segs.length>1&&(mode==="io"||(mode==="weio"&&ev.we));
+  return segs.map(x=>x.join("–")).join(" / ")+(io?"（只打上下班）":"")};
 const slotsHtml=ev=>{
   if(ev.slots)return`<div class="slots">${["早上进","早上出","下午进","下午出","加班进","加班出"].map((l,i)=>`<i class="${ev.slots[i]?"":"e"}" title="${l}">${esc(ev.slots[i]||"—")}</i>`).join("")}</div>`;
   if(ev.fm)return`<div class="slots">${ev.fm.map(x=>`<i>${esc(x)}</i>`).join("")}</div>`;
@@ -376,7 +380,7 @@ function renderResult(){
   <p class="hint"><label><input type="checkbox" id="onlyOpen" ${st.onlyOpen?"checked":""}> 只看还没处理的</label>（已更正 ${items.length-open.length} 天）</p>
   ${shown.length?shown.map(({r,ev})=>{const o=(st.roster.ovr[r.s.id]||{})[ev.d]||{};
    return`<div class="rv ${ev.status!=="review"?"done":""}" data-id="${esc(r.s.id)}" data-d="${ev.d}">
-    <div><div class="who">${esc(r.s.name)}</div><div>${ev.d}号（${ev.wd}）· 排班 <b>${esc(ev.code||"空白")}</b></div>
+    <div><div class="who">${esc(r.s.name)}</div><div>${ev.d}号（${ev.wd}）· 排班 <b>${esc(ev.code||"空白")}</b>${planOf(ev,r.s.mode)?" · 应打卡 "+esc(planOf(ev,r.s.mode)):""}</div>
      <div class="iss">${ev.status==="ok"?"已更正 ✓":ev.status==="checked"?"已核对 ✓（"+esc(ev.issue)+"）":esc(ev.issue)}</div></div>
     <div><div class="hint" style="margin:0">打卡机记录</div>${slotsHtml(ev)}</div>
     <div><div class="row"><input class="t" data-o="t" placeholder="正确时间，如 10:02 15:00 16:40 22:00" value="${esc(o.t||"")}" style="flex:2 1 220px">
@@ -392,7 +396,7 @@ function renderResult(){
   </tbody></table></div>
   <h2 style="margin-top:22px">每日明细</h2>
   ${R.map(({s,days})=>`<details><summary>${esc(s.name)}</summary><div class="scroll"><table><thead><tr><th>日期</th><th>排班</th><th>应打卡</th><th>实际打卡</th><th class="n">迟到</th><th class="n">扣</th><th class="n">早退</th><th class="n">休息迟回</th><th>状态</th></tr></thead><tbody>
-   ${days.filter(e=>e.code||e.raw.length).map(e=>`<tr><td>${e.d}（${e.wd}）</td><td>${esc(e.code||"—")}</td><td>${esc(e.plan||"")}</td><td>${esc((e.t||e.raw).join("  "))}${e.ovr?' <span class="tag">已更正</span>':""}</td>
+   ${days.filter(e=>e.code||e.raw.length).map(e=>`<tr><td>${e.d}（${e.wd}）</td><td>${esc(e.code||"—")}</td><td>${esc(planOf(e,s.mode))}</td><td>${esc((e.t||e.raw).join("  "))}${e.ovr?' <span class="tag">已更正</span>':""}</td>
     <td class="n">${e.late?e.late+" 分":""}</td><td class="n">${e.deduct?"RM"+e.deduct:""}</td><td class="n">${e.early?e.early+" 分":""}</td><td class="n">${e.backLate?e.backLate+" 分":""}</td>
     <td>${e.status==="review"?'<span class="bad">'+esc(e.issue)+"</span>":e.status==="checked"?"已核对："+esc(e.note):e.status==="off"?"休息":e.status==="ok"?(e.flag?'<span class="bad">'+esc(e.flag)+"</span>":"✓"):""}</td></tr>`).join("")}
    </tbody></table></div></details>`).join("")}</div>`;
@@ -406,7 +410,7 @@ function exportXlsx(){
   const rev=[["员工","日期","星期","排班","打卡机记录","问题","更正时间","备注"]];
   R.forEach(({s,days})=>days.forEach(e=>{if(!e.code&&!e.raw.length)return;
     const ds=st.month+"-"+String(e.d).padStart(2,"0");
-    det.push([s.name,ds,e.wd,e.code,e.plan||"",(e.t||e.raw).join(" "),e.ovr?"是":"",e.late||"",e.backLate||"",e.deduct||"",e.breakEarly||"",e.early||"",e.hours?+e.hours.toFixed(2):"",e.status==="review"?e.issue:e.status==="checked"?"已核对："+e.issue:e.status==="off"?"休息":"OK",e.flag||"",e.note||""]);
+    det.push([s.name,ds,e.wd,e.code,planOf(e,s.mode),(e.t||e.raw).join(" "),e.ovr?"是":"",e.late||"",e.backLate||"",e.deduct||"",e.breakEarly||"",e.early||"",e.hours?+e.hours.toFixed(2):"",e.status==="review"?e.issue:e.status==="checked"?"已核对："+e.issue:e.status==="off"?"休息":"OK",e.flag||"",e.note||""]);
     if(e.status==="ok"&&e.flag)fla.push([s.name,ds,e.wd,e.code,e.plan,e.t.join(" "),e.flag]);
     if(e.status==="review"||e.ovr){const o=(st.roster.ovr[s.id]||{})[e.d]||{};rev.push([s.name,ds,e.wd,e.code,(e.slots||e.raw).map(x=>x||"—").join(" "),e.status==="review"?e.issue:e.status==="checked"?"已核对："+e.issue:"已更正",o.t||"",o.note||""])}}));
   const wb=XLSX.utils.book_new();
