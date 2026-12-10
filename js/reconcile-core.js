@@ -8,7 +8,8 @@ const SHIFTS={
   C1:{wd:[["10:00","14:00"],["16:30","22:00"]],we:[["10:00","14:00"],["16:30","22:00"]]},
   C2:{wd:[["12:30","22:00"]],we:[["12:30","22:00"]]},
   F:{wd:[["10:00","15:00"],["17:00","22:00"]],we:[["10:00","15:00"],["17:00","22:00"]]},
-  FD:{wd:[["10:00","15:00"],["17:00","22:00"]],we:[["10:00","15:00"],["17:00","22:00"]]}
+  FD:{wd:[["10:00","15:00"],["17:00","22:00"]],we:[["10:00","15:00"],["17:00","22:00"]]},
+  "½":{wd:[["17:00","22:00"]],we:[["17:00","22:00"]]} // 半天班:只上 17:00–22:00,打 2 次卡(Jolee 指定,原工具是「自行核对」)
 };
 const OFF=["O","AL","UL","MC","PH"];
 const CODES=["A","B","C1","C2","F","FD","O","AL","UL","MC","½","PH"];
@@ -84,7 +85,6 @@ function evalDay(code,date,rec,ovr,mode){
   if(!useOvr&&rec&&rec.merged)return review("两个打卡 ID 当天都有记录，请核对");
   if(!code)return t.length?review("排班表没填，但有打卡"):{...base,status:"none"};
   if(OFF.includes(code))return t.length?review(code+" 当天有打卡"):{...base,status:"off"};
-  if(code==="½")return t.length?review("半天班，请自行核对"):review("半天班，但没有打卡");
   const sh=SHIFTS[code];if(!sh)return review("不认识的代码："+code);
   const segs=sh[we?"we":"wd"],io=segs.length>1&&(mode==="io"||(mode==="weio"&&we)),exp=io?2:segs.length*2;
   if(!t.length)return review("当天没有打卡");

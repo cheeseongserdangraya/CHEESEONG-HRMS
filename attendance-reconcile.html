@@ -269,8 +269,8 @@ function renderRoster(){
   <div class="pal">${CODES.map(k=>`<button class="k-${esc(k)} ${st.paint===k?"on":""}" data-p="${esc(k)}">${esc(k)}</button>`).join("")}
    <button class="k-x ${st.paint===""?"on":""}" data-p="" style="border-color:${st.paint===""?"":"var(--line)"}">清除</button></div>
   <div class="scroll"><table class="grid" id="grid"><thead><tr><th class="nm">员工</th>${head}</tr></thead><tbody>${rows}</tbody></table></div>
-  <div class="legend">${sh("A","早班/晚班")}${sh("B","午班/晚班")}${sh("C1","周末班（经理）")}${sh("C2","周末班")}${sh("F","Fullday，顶班")}${sh("FD","Fullday，固定全天班")}
-   <div><b>O</b> 休息　<b>AL</b> 年假　<b>UL</b> 无薪假　<b>MC</b> 病假　<b>PH</b> 公共假期　<b>½</b> 半天（自行核对）</div></div>
+  <div class="legend">${sh("A","早班/晚班")}${sh("B","午班/晚班")}${sh("C1","周末班（经理）")}${sh("C2","周末班")}${sh("F","Fullday，顶班")}${sh("FD","Fullday，固定全天班")}${sh("½","半天班")}
+   <div><b>O</b> 休息　<b>AL</b> 年假　<b>UL</b> 无薪假　<b>MC</b> 病假　<b>PH</b> 公共假期</div></div>
   <p style="margin-top:16px"><button class="btn" data-a="clear">${st.clearArm?"再按一次确定清空":"清空本月排班"}</button></p></div>`;
 }
 let painting=false;
