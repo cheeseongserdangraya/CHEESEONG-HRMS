@@ -174,7 +174,8 @@ async function load(){
       q("att_punch").eq("store",st.store).eq("month",st.month)]));
     if(my!==loadSeq)return; // 中途又切换了店/月份,这次的结果作废
     for(const r of[a,b,c,d])if(r.error)throw r.error;
-    st.staff=a.data.map(r=>({id:r.id,name:r.name||"",punch:r.punch_name||"",punch2:r.punch_name2||"",mode:r.punch_mode||""}));
+    st.staff=a.data.map(r=>({id:r.id,name:r.name||"",punch:r.punch_name||"",punch2:r.punch_name2||"",mode:r.punch_mode||"",pt:!!r.is_pt}));
+    st.ptCol=a.data.some(r=>"is_pt" in r);
     b.data.forEach(r=>{const arr=Array(31).fill("");(Array.isArray(r.codes)?r.codes:[]).forEach((v,i)=>{if(i<31)arr[i]=v||""});st.roster.codes[r.staff_id]=arr});
     c.data.forEach(r=>{(st.roster.ovr[r.staff_id]||(st.roster.ovr[r.staff_id]={}))[r.day]={t:r.times||"",note:r.note||""}});
     d.data.forEach(r=>{const y=+r.month.slice(0,4),m=+r.month.slice(5);
@@ -197,6 +198,7 @@ function persist(kind){
   const store=st.store,month=st.month;
   if(kind==="staff"){
     const rows=st.staff.map((s,i)=>({id:s.id,store,sort_order:i,name:s.name||"",punch_name:s.punch||null,punch_name2:s.punch2||null,punch_mode:s.mode||""}));
+    if(st.ptCol||st.ptUsed||st.staff.some(s=>s.pt))rows.forEach((r,i)=>{r.is_pt=!!st.staff[i].pt}); // 「兼职 PT」栏位:要先在 Supabase 跑过加栏位的 SQL
     if(rows.length)task(()=>up("att_staff",rows,"id"))}
   if(kind==="roster"){
     const rows=st.staff.filter(s=>st.roster.codes[s.id]).map(s=>({store,month,staff_id:s.id,codes:st.roster.codes[s.id].slice()}));
@@ -230,11 +232,12 @@ function renderStaff(){
     return '<option value="">（未配对）</option>'+all.map(n=>`<option ${n===cur?"selected":""} value="${esc(n)}">${esc(n)}${pn.includes(n)?"":"（本月文件没有）"}</option>`).join("")};
   main.innerHTML=`<div class="pane"><h2>${STORE[st.store]} 员工名单</h2>
   <p class="hint">左边填排班表上的名字，右边选打卡机里对应的名字。名单每间店存一份，每个月共用。「打卡方式」：有些人休息时间不打卡，只打上班和放工，就选「只打上下班」；只有周末这样打的选「周末只打上下班」。先上传打卡文件，右边才有名字可以选。</p>
-  ${st.staff.length?`<div class="scroll"><table><thead><tr><th style="width:30%">排班表名字</th><th>打卡机名字</th><th>第二个打卡机名字<br><span style="font-weight:400">（同一人登记两次才填）</span></th><th>打卡方式</th><th></th></tr></thead><tbody>
+  ${st.staff.length?`<div class="scroll"><table><thead><tr><th style="width:30%">排班表名字</th><th>打卡机名字</th><th>第二个打卡机名字<br><span style="font-weight:400">（同一人登记两次才填）</span></th><th>打卡方式</th><th>身份</th><th></th></tr></thead><tbody>
   ${st.staff.map((s,i)=>`<tr data-i="${i}"><td><input class="t" data-f="name" value="${esc(s.name)}" aria-label="排班表名字"></td>
    <td><select class="t" data-f="punch" aria-label="打卡机名字">${opts(s.punch)}</select></td>
    <td><select class="t" data-f="punch2" aria-label="第二个打卡机名字">${opts(s.punch2)}</select></td>
    <td><select class="t" data-f="mode" aria-label="打卡方式">${[["","正常（休息也打卡）"],["io","只打上下班"],["weio","周末只打上下班"]].map(([v,l])=>`<option value="${v}" ${(s.mode||"")===v?"selected":""}>${l}</option>`).join("")}</select></td>
+   <td><select class="t" data-f="pt" aria-label="身份">${[["","正职"],["1","兼职 PT（迟到不扣款）"]].map(([v,l])=>`<option value="${v}" ${(s.pt?"1":"")===v?"selected":""}>${l}</option>`).join("")}</select></td>
    <td style="white-space:nowrap"><button class="btn" data-a="up" aria-label="上移" ${i?"":"disabled"}>↑</button> <button class="btn" data-a="del">删除</button></td></tr>`).join("")}
   </tbody></table></div>`:'<p class="empty">还没有员工。可以一个一个加，或者先在 ③ 上传打卡文件，再按「从打卡文件导入名字」。</p>'}
   <div class="row" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
@@ -251,6 +254,7 @@ main.addEventListener("change",e=>{
   if(e.target.id==="revStaff"){st.revStaff=e.target.value;render();return}
   if(!canEdit)return;
   if(st.tab==="staff"&&["punch","punch2","mode"].includes(e.target.dataset.f)){const tr=e.target.closest("tr");st.staff[+tr.dataset.i][e.target.dataset.f]=e.target.value;save("staff",0)}
+  if(st.tab==="staff"&&e.target.dataset.f==="pt"){const tr=e.target.closest("tr");st.staff[+tr.dataset.i].pt=e.target.value==="1";st.ptUsed=true;save("staff",0);return}
   if(e.target.id==="file")readFile(e.target.files[0]);
 });
 
@@ -333,13 +337,14 @@ function compute(){
   const t=new Date(),cur=t.getFullYear()+"-"+String(t.getMonth()+1).padStart(2,"0");
   const N=st.month===cur?Math.min(nDays(),t.getDate()):st.month>cur?0:nDays(),out=[],people=allPeople();
   for(const s of st.staff){
-    const codes=st.roster.codes[s.id]||[],days=[],sum={s,work:0,late:0,lateMin:0,ded:0,early:0,earlyMin:0,back:0,backMin:0,flag:0,rev:0,F:0,FD:0,AL:0,MC:0,UL:0,PH:0,O:0,hours:0};
+    const codes=st.roster.codes[s.id]||[],days=[],sum={s,work:0,late:0,lateMin:0,ded:0,early:0,earlyMin:0,back:0,backMin:0,flag:0,rev:0,F:0,FD:0,"½":0,AL:0,MC:0,UL:0,PH:0,O:0,hours:0};
     const ra=s.punch?people[s.punch]:null,rb=s.punch2?people[s.punch2]:null;let rec=ra||rb;
     if(ra&&rb){rec={};for(const d of new Set([...Object.keys(ra),...Object.keys(rb)])){
       if(ra[d]&&rb[d])rec[d]={t:[...ra[d].t,...rb[d].t],slots:null,merged:true};else rec[d]=ra[d]||rb[d]}}
     for(let d=1;d<=N;d++){
       const code=codes[d-1]||"";
-      const o=(st.roster.ovr[s.id]||{})[d];const ev=evalDay(code,dateOf(d),rec?rec[d]:null,o,s.mode);ev.d=d;
+      const o=(st.roster.ovr[s.id]||{})[d];const ev=evalDay(code,dateOf(d),rec?rec[d]:null,o,s.mode);ev.d=d;if(s.pt&&ev.status==="ok"){ev.deduct=0;ev.dedStart=0;ev.dedBack=0} // 兼职 PT:迟到只记录,不扣款
+     
       if(ev.status==="review"&&o&&o.note&&!o.t){ev.status="checked";ev.ovr=true}days.push(ev);
       if(code in sum&&code!=="s")sum[code]++;
       if(ev.status==="review")sum.rev++;
@@ -358,34 +363,46 @@ const slotsHtml=ev=>{
   if(ev.slots)return`<div class="slots">${["早上进","早上出","下午进","下午出","加班进","加班出"].map((l,i)=>`<i class="${ev.slots[i]?"":"e"}" title="${l}">${esc(ev.slots[i]||"—")}</i>`).join("")}</div>`;
   if(ev.fm)return`<div class="slots">${ev.fm.map(x=>`<i>${esc(x)}</i>`).join("")}</div>`;
   return ev.raw.length?`<div class="slots">${ev.raw.map(t=>`<i>${esc(t)}</i>`).join("")}</div>`:'<span class="tag">没有打卡</span>'};
+const ptTag=s=>esc(s.name)+(s.pt?' <span class="tag">PT</span>':'');
 function renderResult(){
   if(!st.punch&&!st.feedme){main.innerHTML='<div class="pane"><h2>对账结果</h2><p class="empty">这个月还没有打卡记录，请先到 ③ 上传。</p></div>';return}
-  const R=compute();
+  const R=compute(),RN=R.filter(r=>!r.s.pt),RP=R.filter(r=>r.s.pt); // 正职 / 兼职(PT)分开看
   const items=[];R.forEach(r=>r.days.forEach(ev=>{if(ev.status==="review"||ev.ovr)items.push({r,ev})}));
   const open=items.filter(x=>x.ev.status==="review");
-  const tot=R.reduce((a,r)=>(a.late+=r.sum.late+r.sum.back,a.ded+=r.sum.ded,a.F+=r.sum.F,a.early+=r.sum.early,a.flag+=r.sum.flag,a),{late:0,ded:0,F:0,early:0,flag:0});
+  const tot=RN.reduce((a,r)=>(a.late+=r.sum.late+r.sum.back,a.ded+=r.sum.ded,a.F+=r.sum.F,a.early+=r.sum.early,a.flag+=r.sum.flag,a),{late:0,ded:0,F:0,early:0,flag:0});
+  const ptLate=RP.reduce((a,r)=>a+r.sum.late+r.sum.back,0);
   const fl=[];R.forEach(r=>r.days.forEach(ev=>{if(ev.status==="ok"&&ev.flag)fl.push({r,ev})}));
+  const ptL=[];RP.forEach(r=>r.days.forEach(ev=>{if(ev.status==="ok"&&(ev.late>0||ev.backLate>0))ptL.push({r,ev})}));
   const unm=R.filter(r=>r.noPunch||r.missing);
   if(st.revStaff&&!R.some(r=>r.s.id===st.revStaff))st.revStaff="";
   const pool=st.onlyOpen?open:items;
   const shown=st.revStaff?pool.filter(x=>x.r.s.id===st.revStaff):pool;
   const cnt=id=>pool.filter(x=>x.r.s.id===id).length;
-  const staffOpts='<option value="">全部员工（'+pool.length+'）</option>'+R.filter(r=>cnt(r.s.id)||r.s.id===st.revStaff).map(r=>`<option value="${esc(r.s.id)}" ${r.s.id===st.revStaff?"selected":""}>${esc(r.s.name)}（${cnt(r.s.id)}）</option>`).join("");
+  const staffOpts='<option value="">全部员工（'+pool.length+'）</option>'+R.filter(r=>cnt(r.s.id)||r.s.id===st.revStaff).map(r=>`<option value="${esc(r.s.id)}" ${r.s.id===st.revStaff?"selected":""}>${esc(r.s.name)}${r.s.pt?"（PT）":""}（${cnt(r.s.id)}）</option>`).join("");
+  const sumTable=(rows,pt)=>rows.length?`<div class="scroll"><table><thead><tr><th>员工</th><th class="n">上班天数</th><th class="n">迟到次数</th><th class="n">迟到分钟</th>${pt?"":'<th class="n">扣 BONUS</th>'}<th class="n">早退次数</th><th class="n">休息迟回</th><th class="n">提早＞10分</th><th class="n">待核对</th><th class="n">F</th><th class="n">FD</th><th class="n">½</th><th class="n">AL</th><th class="n">MC</th><th class="n">UL</th><th class="n">工作时数</th></tr></thead><tbody>
+  ${rows.map(({s,sum})=>`<tr><td>${esc(s.name)}</td><td class="n">${sum.work}</td><td class="n">${sum.late}</td><td class="n">${sum.lateMin}</td>${pt?"":`<td class="n">${sum.ded?"RM"+sum.ded:"—"}</td>`}<td class="n">${sum.early}</td><td class="n">${sum.back}</td><td class="n ${sum.flag?"bad":""}">${sum.flag}</td><td class="n ${sum.rev?"bad":""}">${sum.rev}</td><td class="n">${sum.F}</td><td class="n">${sum.FD}</td><td class="n">${sum["½"]}</td><td class="n">${sum.AL}</td><td class="n">${sum.MC}</td><td class="n">${sum.UL}</td><td class="n">${sum.hours.toFixed(1)}</td></tr>`).join("")}
+  </tbody></table></div>`:'<p class="empty">没有。</p>';
+  const detail=rows=>rows.length?rows.map(({s,days})=>`<details><summary>${esc(s.name)}</summary><div class="scroll"><table><thead><tr><th>日期</th><th>排班</th><th>应打卡</th><th>实际打卡</th><th class="n">迟到</th><th class="n">扣</th><th class="n">早退</th><th class="n">休息迟回</th><th>状态</th></tr></thead><tbody>
+   ${days.filter(e=>e.code||e.raw.length).map(e=>`<tr><td>${e.d}（${e.wd}）</td><td>${esc(e.code||"—")}</td><td>${esc(planOf(e,s.mode))}</td><td>${esc((e.t||e.raw).join("  "))}${e.ovr?' <span class="tag">已更正</span>':""}</td>
+    <td class="n">${e.late?e.late+" 分":""}</td><td class="n">${e.deduct?"RM"+e.deduct:""}</td><td class="n">${e.early?e.early+" 分":""}</td><td class="n">${e.backLate?e.backLate+" 分":""}</td>
+    <td>${e.status==="review"?'<span class="bad">'+esc(e.issue)+"</span>":e.status==="checked"?"已核对："+esc(e.note):e.status==="off"?"休息":e.status==="ok"?(e.flag?'<span class="bad">'+esc(e.flag)+"</span>":"✓"):""}</td></tr>`).join("")}
+   </tbody></table></div></details>`).join(""):'<p class="empty">没有。</p>';
   main.innerHTML=`<div class="pane"><h2>${STORE[st.store]} ${st.month} 对账结果</h2>
-  <p class="hint">打卡次数不对、时间顺序乱跳、没打卡的日子都不会自动处理，列在「待核对」给你看。你核对后可以填正确的打卡时间，程序再重新计算。</p>
+  <p class="hint">打卡次数不对、时间顺序乱跳、没打卡的日子都不会自动处理，列在「待核对」给你看。你核对后可以填正确的打卡时间，程序再重新计算。${RP.length?"　兼职（PT）迟到不扣款，只记录，另外列在下面。":""}</p>
   ${unm.length?`<p class="msg">这些员工没有对到打卡资料，所以没有计算：${unm.map(r=>esc(r.s.name)+(r.noPunch?"（未配对）":"（本月文件里没有）")).join("、")}</p>`:""}
   <div class="kpis"><div class="kpi"><b>${open.length}</b><span>天待核对</span></div>
-   <div class="kpi"><b>${tot.late}</b><span>次迟到（含休息迟回）</span></div>
+   <div class="kpi"><b>${tot.late}</b><span>次迟到（含休息迟回${RP.length?"，不含 PT":""}）</span></div>
    <div class="kpi"><b>RM${tot.ded}</b><span>扣 BONUS 合计</span></div>
    <div class="kpi"><b>${tot.early}</b><span>次早退</span></div>
    <div class="kpi"><b>${tot.flag}</b><span>次提早超过 10 分钟</span></div>
-   <div class="kpi"><b>${tot.F}</b><span>天 F 顶班</span></div></div>
+   <div class="kpi"><b>${tot.F}</b><span>天 F 顶班</span></div>
+   ${RP.length?`<div class="kpi"><b>${ptLate}</b><span>次 PT 迟到（不扣款）</span></div>`:""}</div>
   <p><button class="btn pri" data-a="export">下载 Excel 报表</button> <span id="exmsg" class="hint"></span></p>
   <h2 style="margin-top:18px">待核对</h2>
   <p class="hint"><label><input type="checkbox" id="onlyOpen" ${st.onlyOpen?"checked":""}> 只看还没处理的</label>（已更正 ${items.length-open.length} 天）　<select id="revStaff" style="width:auto;display:inline-block">${staffOpts}</select></p>
   ${shown.length?shown.map(({r,ev})=>{const o=(st.roster.ovr[r.s.id]||{})[ev.d]||{};
    return`<div class="rv ${ev.status!=="review"?"done":""}" data-id="${esc(r.s.id)}" data-d="${ev.d}">
-    <div><div class="who">${esc(r.s.name)}</div><div>${ev.d}号（${ev.wd}）· 排班 <b>${esc(ev.code||"空白")}</b>${planOf(ev,r.s.mode)?" · 应打卡 "+esc(planOf(ev,r.s.mode)):""}</div>
+    <div><div class="who">${ptTag(r.s)}</div><div>${ev.d}号（${ev.wd}）· 排班 <b>${esc(ev.code||"空白")}</b>${planOf(ev,r.s.mode)?" · 应打卡 "+esc(planOf(ev,r.s.mode)):""}</div>
      <div class="iss">${ev.status==="ok"?"已更正 ✓":ev.status==="checked"?"已核对 ✓（"+esc(ev.issue)+"）":esc(ev.issue)}</div></div>
     <div><div class="hint" style="margin:0">打卡机记录</div>${slotsHtml(ev)}</div>
     <div><div class="row"><input class="t" data-o="t" placeholder="正确时间，如 10:02 15:00 16:40 22:00" value="${esc(o.t||"")}" style="flex:2 1 220px">
@@ -394,32 +411,32 @@ function renderResult(){
    :'<p class="empty">没有需要核对的日子。</p>'}
   <h2 style="margin-top:22px">提早超过 10 分钟</h2>
   <p class="hint">休息时提早打卡出去，或放工提早打卡，超过 10 分钟的都列在这里。</p>
-  ${fl.length?`<div class="scroll"><table class="stack"><thead><tr><th>员工</th><th>日期</th><th>排班</th><th>应打卡</th><th>实际打卡</th><th>备注</th></tr></thead><tbody>${fl.map(({r,ev})=>`<tr><td>${esc(r.s.name)}</td><td>${ev.d}号（${ev.wd}）</td><td>${esc(ev.code)}</td><td>${esc(ev.plan)}</td><td>${esc(ev.t.join("  "))}</td><td class="bad">${esc(ev.flag)}</td></tr>`).join("")}</tbody></table></div>`:'<p class="empty">没有。</p>'}
-  <h2 style="margin-top:22px">每人汇总</h2>
-  <div class="scroll"><table><thead><tr><th>员工</th><th class="n">上班天数</th><th class="n">迟到次数</th><th class="n">迟到分钟</th><th class="n">扣 BONUS</th><th class="n">早退次数</th><th class="n">休息迟回</th><th class="n">提早＞10分</th><th class="n">待核对</th><th class="n">F</th><th class="n">FD</th><th class="n">AL</th><th class="n">MC</th><th class="n">UL</th><th class="n">工作时数</th></tr></thead><tbody>
-  ${R.map(({s,sum})=>`<tr><td>${esc(s.name)}</td><td class="n">${sum.work}</td><td class="n">${sum.late}</td><td class="n">${sum.lateMin}</td><td class="n">${sum.ded?"RM"+sum.ded:"—"}</td><td class="n">${sum.early}</td><td class="n">${sum.back}</td><td class="n ${sum.flag?"bad":""}">${sum.flag}</td><td class="n ${sum.rev?"bad":""}">${sum.rev}</td><td class="n">${sum.F}</td><td class="n">${sum.FD}</td><td class="n">${sum.AL}</td><td class="n">${sum.MC}</td><td class="n">${sum.UL}</td><td class="n">${sum.hours.toFixed(1)}</td></tr>`).join("")}
-  </tbody></table></div>
-  <h2 style="margin-top:22px">每日明细</h2>
-  ${R.map(({s,days})=>`<details><summary>${esc(s.name)}</summary><div class="scroll"><table><thead><tr><th>日期</th><th>排班</th><th>应打卡</th><th>实际打卡</th><th class="n">迟到</th><th class="n">扣</th><th class="n">早退</th><th class="n">休息迟回</th><th>状态</th></tr></thead><tbody>
-   ${days.filter(e=>e.code||e.raw.length).map(e=>`<tr><td>${e.d}（${e.wd}）</td><td>${esc(e.code||"—")}</td><td>${esc(planOf(e,s.mode))}</td><td>${esc((e.t||e.raw).join("  "))}${e.ovr?' <span class="tag">已更正</span>':""}</td>
-    <td class="n">${e.late?e.late+" 分":""}</td><td class="n">${e.deduct?"RM"+e.deduct:""}</td><td class="n">${e.early?e.early+" 分":""}</td><td class="n">${e.backLate?e.backLate+" 分":""}</td>
-    <td>${e.status==="review"?'<span class="bad">'+esc(e.issue)+"</span>":e.status==="checked"?"已核对："+esc(e.note):e.status==="off"?"休息":e.status==="ok"?(e.flag?'<span class="bad">'+esc(e.flag)+"</span>":"✓"):""}</td></tr>`).join("")}
-   </tbody></table></div></details>`).join("")}</div>`;
+  ${fl.length?`<div class="scroll"><table class="stack"><thead><tr><th>员工</th><th>日期</th><th>排班</th><th>应打卡</th><th>实际打卡</th><th>备注</th></tr></thead><tbody>${fl.map(({r,ev})=>`<tr><td>${ptTag(r.s)}</td><td>${ev.d}号（${ev.wd}）</td><td>${esc(ev.code)}</td><td>${esc(ev.plan)}</td><td>${esc(ev.t.join("  "))}</td><td class="bad">${esc(ev.flag)}</td></tr>`).join("")}</tbody></table></div>`:'<p class="empty">没有。</p>'}
+  ${RP.length?`<h2 style="margin-top:22px">兼职 PT 迟到记录（不扣款，只记录）</h2>
+  ${ptL.length?`<div class="scroll"><table class="stack"><thead><tr><th>员工</th><th>日期</th><th>排班</th><th>应打卡</th><th>实际打卡</th><th class="n">上班迟到</th><th class="n">休息迟回</th></tr></thead><tbody>${ptL.map(({r,ev})=>`<tr><td>${esc(r.s.name)}</td><td>${ev.d}号（${ev.wd}）</td><td>${esc(ev.code)}</td><td>${esc(ev.plan)}</td><td>${esc(ev.t.join("  "))}</td><td class="n">${ev.late?ev.late+" 分":""}</td><td class="n">${ev.backLate?ev.backLate+" 分":""}</td></tr>`).join("")}</tbody></table></div>`:'<p class="empty">这个月 PT 没有迟到。</p>'}`:""}
+  <h2 style="margin-top:22px">每人汇总${RP.length?"（正职员工）":""}</h2>
+  ${sumTable(RN,false)}
+  ${RP.length?`<h2 style="margin-top:22px">每人汇总（兼职 PT，迟到不扣款）</h2>${sumTable(RP,true)}`:""}
+  <h2 style="margin-top:22px">每日明细${RP.length?"（正职员工）":""}</h2>
+  ${detail(RN)}
+  ${RP.length?`<h2 style="margin-top:22px">每日明细（兼职 PT）</h2>${detail(RP)}`:""}</div>`;
 }
 function exportXlsx(){
   const R=compute(),m=$("#exmsg");
-  const sum=[["员工","打卡机名字","上班天数","迟到次数","迟到分钟","扣BONUS(RM)","早退次数","早退分钟","休息迟回次数","休息迟回分钟","提早超过10分次数","待核对天数","F","FD","AL","MC","UL","PH","O","工作时数"]];
-  R.forEach(({s,sum:x})=>sum.push([s.name,[s.punch,s.punch2].filter(Boolean).join(" + "),x.work,x.late,x.lateMin,x.ded,x.early,x.earlyMin,x.back,x.backMin,x.flag,x.rev,x.F,x.FD,x.AL,x.MC,x.UL,x.PH,x.O,+x.hours.toFixed(2)]));
-  const det=[["员工","日期","星期","排班","应打卡","实际打卡","已更正","上班迟到(分)","休息迟回(分)","扣BONUS(RM)","休息提早出(分)","放工提早(分)","工作时数","状态","特别备注","备注"]];
+  const sum=[["员工","类型","打卡机名字","上班天数","迟到次数","迟到分钟","扣BONUS(RM)","早退次数","早退分钟","休息迟回次数","休息迟回分钟","提早超过10分次数","待核对天数","F","FD","半天½","AL","MC","UL","PH","O","工作时数"]];
+  [...R.filter(r=>!r.s.pt),...R.filter(r=>r.s.pt)].forEach(({s,sum:x})=>sum.push([s.name,s.pt?"兼职PT":"正职",[s.punch,s.punch2].filter(Boolean).join(" + "),x.work,x.late,x.lateMin,x.ded,x.early,x.earlyMin,x.back,x.backMin,x.flag,x.rev,x.F,x.FD,x["½"],x.AL,x.MC,x.UL,x.PH,x.O,+x.hours.toFixed(2)]));
+  const det=[["员工","类型","日期","星期","排班","应打卡","实际打卡","已更正","上班迟到(分)","休息迟回(分)","扣BONUS(RM)","休息提早出(分)","放工提早(分)","工作时数","状态","特别备注","备注"]];
   const fla=[["员工","日期","星期","排班","应打卡","实际打卡","备注"]];
+  const ptl=[["员工","日期","星期","排班","应打卡","实际打卡","上班迟到(分)","休息迟回(分)"]];
   const rev=[["员工","日期","星期","排班","打卡机记录","问题","更正时间","备注"]];
   R.forEach(({s,days})=>days.forEach(e=>{if(!e.code&&!e.raw.length)return;
     const ds=st.month+"-"+String(e.d).padStart(2,"0");
-    det.push([s.name,ds,e.wd,e.code,planOf(e,s.mode),(e.t||e.raw).join(" "),e.ovr?"是":"",e.late||"",e.backLate||"",e.deduct||"",e.breakEarly||"",e.early||"",e.hours?+e.hours.toFixed(2):"",e.status==="review"?e.issue:e.status==="checked"?"已核对："+e.issue:e.status==="off"?"休息":"OK",e.flag||"",e.note||""]);
+    det.push([s.name,s.pt?"兼职PT":"正职",ds,e.wd,e.code,planOf(e,s.mode),(e.t||e.raw).join(" "),e.ovr?"是":"",e.late||"",e.backLate||"",e.deduct||"",e.breakEarly||"",e.early||"",e.hours?+e.hours.toFixed(2):"",e.status==="review"?e.issue:e.status==="checked"?"已核对："+e.issue:e.status==="off"?"休息":"OK",e.flag||"",e.note||""]);
+    if(s.pt&&e.status==="ok"&&(e.late>0||e.backLate>0))ptl.push([s.name,ds,e.wd,e.code,e.plan,e.t.join(" "),e.late||"",e.backLate||""]);
     if(e.status==="ok"&&e.flag)fla.push([s.name,ds,e.wd,e.code,e.plan,e.t.join(" "),e.flag]);
     if(e.status==="review"||e.ovr){const o=(st.roster.ovr[s.id]||{})[e.d]||{};rev.push([s.name,ds,e.wd,e.code,(e.slots||e.raw).map(x=>x||"—").join(" "),e.status==="review"?e.issue:e.status==="checked"?"已核对："+e.issue:"已更正",o.t||"",o.note||""])}}));
   const wb=XLSX.utils.book_new();
-  [["汇总",sum],["待核对",rev],["提早超过10分",fla],["每日明细",det]].forEach(([n,a])=>{const ws=XLSX.utils.aoa_to_sheet(a);ws["!cols"]=a[0].map((_,i)=>({wch:i<1?14:i===4||i===5?24:10}));XLSX.utils.book_append_sheet(wb,ws,n)});
+  [["汇总",sum],["待核对",rev],["提早超过10分",fla],...(R.some(r=>r.s.pt)?[["PT迟到(不扣款)",ptl]]:[]),["每日明细",det]].forEach(([n,a])=>{const ws=XLSX.utils.aoa_to_sheet(a);ws["!cols"]=a[0].map((_,i)=>({wch:i<1?14:i===4||i===5?24:10}));XLSX.utils.book_append_sheet(wb,ws,n)});
   try{
     const buf=XLSX.write(wb,{bookType:"xlsx",type:"array"});
     const blob=new Blob([buf],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});

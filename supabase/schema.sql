@@ -274,6 +274,7 @@ create table public.att_staff (
   punch_name text,
   punch_name2 text,
   punch_mode text not null default '' check (punch_mode in ('','io','weio')),
+  is_pt boolean not null default false,   -- 兼职 PT:迟到只记录,不扣款
   created_at timestamptz default now()
 );
 
