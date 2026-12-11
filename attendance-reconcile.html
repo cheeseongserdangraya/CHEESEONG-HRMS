@@ -115,6 +115,7 @@ summary{padding:8px 12px;cursor:pointer;font-weight:500}
     <button data-t="punch">③ 打卡记录</button><button data-t="result">④ 对账结果</button>
   </nav>
 </header>
+<div id="errbar" role="alert" style="display:none;background:#fde8e8;color:#9b1c1c;border:1px solid #f5b5b5;border-radius:8px;padding:10px 14px;margin:10px 16px;font-size:14px;line-height:1.6"></div>
 <main id="main"><p class="empty">载入中…</p></main>
 <script>
 // 程序文件每次打开都重新下载(网址后面带时间),避免浏览器留着旧版本
@@ -138,6 +139,14 @@ const nDays=()=>{const[y,m]=st.month.split("-").map(Number);return new Date(y,m,
 const dateOf=d=>{const[y,m]=st.month.split("-").map(Number);return new Date(y,m-1,d)};
 const uid=()=>crypto.randomUUID();
 const setSave=t=>{$("#save").textContent=t};
+// 保存失败要大声告诉你(原本只有右上角一行小字,很容易没看到,资料就这样不见了)
+let saveFailed=false;
+function showErr(e){saveFailed=true;const m=(e&&e.message)||String(e);let hint="";
+  if(/check constraint|att_staff_store_check/i.test(m))hint="　👉 后厨/前场的设定还没在 Supabase 开通：请先在 Supabase 的 SQL Editor 跑那两句 att_staff_store_check 的 SQL，然后重新整理页面，再重新加一次员工。";
+  else if(/is_pt|paid_hours|column/i.test(m))hint="　👉 Supabase 还少一个栏位：请先跑对应的 SQL（兼职 PT 用 is_pt，出粮时数用 paid_hours）。";
+  else if(/row-level security|permission|JWT|401|403/i.test(m))hint="　👉 没有写入权限，或登入过期了：请重新整理页面再登入。";
+  const b=$("#errbar");b.textContent="⚠️ 保存失败，刚才改的资料没有存进资料库（离开这页就会不见）："+m+hint;b.style.display="block"}
+function clearErr(){saveFailed=false;const b=$("#errbar");if(b)b.style.display="none"}
 
 /* ---------- 登入 / 权限 ---------- */
 function showLogin(msg){
@@ -206,8 +215,8 @@ const del=async(table,match)=>{let q=sb.from(table).delete();for(const k in matc
 const timers={};let inflight=0,queue=Promise.resolve();
 function task(fn){
   inflight++;setSave("保存中…");
-  queue=queue.then(fn).then(()=>{inflight--;if(!inflight&&!Object.keys(timers).length)setSave("已保存")},
-    e=>{inflight--;setSave("保存失败："+((e&&e.message)||e))});
+  queue=queue.then(fn).then(()=>{inflight--;if(!inflight&&!Object.keys(timers).length){setSave("已保存");clearErr()}},
+    e=>{inflight--;setSave("保存失败："+((e&&e.message)||e));showErr(e)});
 }
 function persist(kind){
   const store=st.store,month=st.month;
@@ -235,6 +244,8 @@ function saveOvr(id,d){
 }
 async function switchTo(store,month){
   await flushAll();
+  if(saveFailed&&!confirm("刚才有资料没有存进资料库，现在切换的话，那些资料会不见。\n\n按「取消」留在这里（先看上面红色的原因），按「确定」放弃那些资料继续切换。"))return;
+  clearErr();
   st.store=store;st.month=month;st.revStaff="";$("#month").value=month;await load();
 }
 
