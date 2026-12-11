@@ -65,7 +65,7 @@ input.t,select.t{font:inherit;font-size:16px;min-height:38px;border:1px solid va
 body.ro .grid td.c{cursor:default}
 .k-A{background:#dbeafe;color:#1e3a8a}.k-B{background:#dcfce7;color:#14532d}.k-C1{background:#ede9fe;color:#4c1d95}.k-C2{background:#fae8ff;color:#701a75}
 .k-F{background:#fee2e2;color:#991b1b}.k-FD{background:#ffedd5;color:#9a3412}.k-O{background:#e7e5e4;color:#44403c}.k-AL,.k-UL,.k-MC{background:#fef9c3;color:#713f12}
-.k-½{background:#cffafe;color:#155e75}.k-PH{background:#f5d0fe;color:#86198f}.k-x{background:var(--bg);color:var(--mut)}
+.k-½{background:#cffafe;color:#155e75}.k-½6{background:#e0f2fe;color:#075985}.k-PH{background:#f5d0fe;color:#86198f}.k-x{background:var(--bg);color:var(--mut)}
 .legend{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:4px 16px;font-size:13px;color:var(--mut);margin-top:14px}
 .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:4px 0 18px}
 .kpi{border:1px solid var(--line);border-radius:10px;padding:10px 14px}
@@ -273,7 +273,7 @@ function renderRoster(){
   <div class="pal">${CODES.map(k=>`<button class="k-${esc(k)} ${st.paint===k?"on":""}" data-p="${esc(k)}">${esc(k)}</button>`).join("")}
    <button class="k-x ${st.paint===""?"on":""}" data-p="" style="border-color:${st.paint===""?"":"var(--line)"}">清除</button></div>
   <div class="scroll"><table class="grid" id="grid"><thead><tr><th class="nm">员工</th>${head}</tr></thead><tbody>${rows}</tbody></table></div>
-  <div class="legend">${sh("A","早班/晚班")}${sh("B","午班/晚班")}${sh("C1","周末班（经理）")}${sh("C2","周末班")}${sh("F","Fullday，顶班")}${sh("FD","Fullday，固定全天班")}${sh("½","半天班")}
+  <div class="legend">${sh("A","早班/晚班")}${sh("B","午班/晚班")}${sh("C1","周末班（经理）")}${sh("C2","周末班")}${sh("F","Fullday，顶班")}${sh("FD","Fullday，固定全天班")}${sh("½","半天班")}${sh("½6","半天班（6点开始）")}
    <div><b>O</b> 休息　<b>AL</b> 年假　<b>UL</b> 无薪假　<b>MC</b> 病假　<b>PH</b> 公共假期</div></div>
   <p style="margin-top:16px"><button class="btn" data-a="clear">${st.clearArm?"再按一次确定清空":"清空本月排班"}</button></p></div>`;
 }
@@ -346,7 +346,7 @@ function compute(){
       const o=(st.roster.ovr[s.id]||{})[d];const ev=evalDay(code,dateOf(d),rec?rec[d]:null,o,s.mode);ev.d=d;if(s.pt&&ev.status==="ok"){ev.deduct=0;ev.dedStart=0;ev.dedBack=0} // 兼职 PT:迟到只记录,不扣款
      
       if(ev.status==="review"&&o&&o.note&&!o.t){ev.status="checked";ev.ovr=true}days.push(ev);
-      if(code in sum&&code!=="s")sum[code]++;
+      if(code==="½6")sum["½"]++;else if(code in sum&&code!=="s")sum[code]++; // ½6 也算进「½」半天班天数
       if(ev.status==="review")sum.rev++;
       if(ev.status==="ok"){sum.work++;sum.hours+=ev.hours;if(ev.late>0){sum.late++;sum.lateMin+=ev.late}sum.ded+=ev.deduct;
         if(ev.early>0){sum.early++;sum.earlyMin+=ev.early}if(ev.backLate>0){sum.back++;sum.backMin+=ev.backLate}if(ev.flag)sum.flag++}
