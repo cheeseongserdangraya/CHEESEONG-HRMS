@@ -268,7 +268,7 @@ create table public.employee_changes (
 -- 员工名单(每间店一份)
 create table public.att_staff (
   id uuid primary key default gen_random_uuid(),
-  store text not null check (store in ('fo','cs')),
+  store text not null check (store in ('fo','cs','fo-boh','cs-boh')),  -- fo/cs = 前场 FOH;fo-boh/cs-boh = 后厨 BOH
   sort_order int not null default 0,
   name text not null default '',
   punch_name text,
