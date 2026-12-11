@@ -73,6 +73,12 @@ body.ro .grid td.c{cursor:default}
 .kpi span{font-size:13px;color:var(--mut)}
 .kpi[data-k]{cursor:pointer}.kpi[data-k]:hover{border-color:var(--red)}.kpi.on{border-color:var(--red);background:#fdf3f3}
 .kpipanel{border:1px solid var(--red);border-radius:10px;padding:12px 14px;margin:-6px 0 18px}.kpipanel h3{margin:0 0 6px;font-size:16px}
+#printArea{display:none}
+@media print{header,main,#save{display:none!important}body{background:#fff!important}#printArea{display:block!important;color:#000;font-size:12px;padding:0}
+#printArea h1{font-size:20px;margin:0 0 2px}#printArea h3{font-size:14px;margin:16px 0 4px;break-after:avoid}#printArea .sub{color:#555;margin:0 0 6px}
+#printArea table{border-collapse:collapse;width:100%;margin:0}#printArea th,#printArea td{border:1px solid #999;padding:3px 6px;text-align:left;font-size:11px}#printArea th{background:#eee}#printArea td.n,#printArea th.n{text-align:right}
+#printArea tr{break-inside:avoid}#printArea .bad{color:#b00}#printArea .tag{border:1px solid #999;border-radius:3px;padding:0 3px;font-size:10px}
+@page{size:A4 landscape;margin:10mm}}
 .rv{border:1px solid var(--line);border-left:4px solid var(--warn);border-radius:8px;padding:10px 12px;margin-bottom:8px;display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1.2fr) minmax(0,1.6fr);gap:8px 14px;align-items:start}
 .rv.done{border-left-color:var(--ok)}
 .rv .who{font-weight:700}.rv .iss{color:var(--warn);font-weight:500}
@@ -122,7 +128,7 @@ const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&
 const STORE={fo:"FIRST ONE",cs:"CS FIRST ONE"};
 const now=new Date();
 const st={store:"fo",month:now.getFullYear()+"-"+String(now.getMonth()+1).padStart(2,"0"),tab:"roster",
-  staff:[],roster:{codes:{},ovr:{}},punch:null,feedme:null,paint:"A",onlyOpen:true,revStaff:"",kpiOpen:"",loaded:false};
+  staff:[],roster:{codes:{},ovr:{}},punch:null,feedme:null,paint:"A",onlyOpen:true,revStaff:"",kpiOpen:"",printOpen:false,printSel:{},loaded:false};
 let canEdit=false;
 const nDays=()=>{const[y,m]=st.month.split("-").map(Number);return new Date(y,m,0).getDate()};
 const dateOf=d=>{const[y,m]=st.month.split("-").map(Number);return new Date(y,m-1,d)};
@@ -254,6 +260,7 @@ main.addEventListener("input",e=>{
 });
 main.addEventListener("change",e=>{
   if(e.target.id==="onlyOpen"){st.onlyOpen=e.target.checked;render();return}
+  if(e.target.dataset.pk){st.printSel[e.target.dataset.pk]=e.target.checked;return}
   if(e.target.id==="revStaff"){st.revStaff=e.target.value;render();return}
   if(!canEdit)return;
   if(st.tab==="staff"&&["punch","punch2","mode"].includes(e.target.dataset.f)){const tr=e.target.closest("tr");st.staff[+tr.dataset.i][e.target.dataset.f]=e.target.value;save("staff",0)}
@@ -416,13 +423,24 @@ function renderResult(){
    ...(hrsOpen.length?[{key:"hrs",val:hrsOpen.length,label:"天 PT 出粮时数待填",head:["员工","日期","排班","打卡","原因"],rows:hrsOpen.map(({r,ev})=>[ptTag(r.s),dt(ev),esc(ev.code),tm(ev),esc(ev.needH)])}]:[]),
    ...(RP.length?[{key:"ptl",val:ptLate,label:"次 PT 迟到（不扣款）",head:["员工","日期","排班","应打卡","实际打卡","上班迟到","休息迟回"],rows:ptL.map(({r,ev})=>[esc(r.s.name),dt(ev),esc(ev.code),pl(ev,r.s),tm(ev),ev.late?ev.late+" 分":"",ev.backLate?ev.backLate+" 分":""])}]:[])
   ];
+  st.printKeys=[...KP.map(k=>({key:k.key,label:k.label,val:k.val})),{key:"sumN",label:"每人汇总"+(RP.length?"（正职员工）":"")},...(RP.length?[{key:"sumP",label:"每人汇总（兼职 PT）"}]:[])];
+  st.printBuild=keys=>{
+    const tbl=k=>k.rows.length?`<table><thead><tr>${k.head.map(h=>`<th>${h}</th>`).join("")}</tr></thead><tbody>${k.rows.map(r=>`<tr>${r.map(c=>`<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table>`:"<p>没有。</p>";
+    const part=key=>{
+      if(key==="sumN")return`<h3>每人汇总${RP.length?"（正职员工）":""}</h3>${sumTable(RN,false)}`;
+      if(key==="sumP")return`<h3>每人汇总（兼职 PT，迟到不扣款）</h3>${sumTable(RP,true)}`;
+      const k=KP.find(x=>x.key===key);return`<h3>${k.label}：${k.val}</h3>${tbl(k)}`};
+    const d=new Date();
+    return`<h1>${STORE[st.store]} ${st.month} 排班打卡对账</h1><p class="sub">打卡资料到 ${R.cutoff||"—"} 号为止　·　印出日期 ${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}</p>${keys.map(part).join("")}`};
   main.innerHTML=`<div class="pane"><h2>${STORE[st.store]} ${st.month} 对账结果</h2>
   <p class="hint">打卡次数不对、时间顺序乱跳、没打卡的日子都不会自动处理，列在「待核对」给你看。你核对后可以填正确的打卡时间，程序再重新计算。${RP.length?"　兼职（PT）迟到不扣款，只记录，另外列在下面。":""}</p>
   ${unm.length?`<p class="msg">这些员工没有对到打卡资料，所以没有计算：${unm.map(r=>esc(r.s.name)+(r.noPunch?"（未配对）":"（本月文件里没有）")).join("、")}</p>`:""}
   <p class="hint" style="margin:0 0 6px">点下面的格子，可以看详细名单。</p>
   <div class="kpis">${KP.map(k=>`<div class="kpi ${st.kpiOpen===k.key?"on":""}" data-k="${k.key}"><b>${k.val}</b><span>${k.label}</span></div>`).join("")}</div>
   ${KP.find(k=>k.key===st.kpiOpen)?(k=>`<div class="kpipanel"><h3>${k.label}：${k.val}</h3>${k.rows.length?`<div class="scroll"><table class="stack"><thead><tr>${k.head.map(h=>`<th>${h}</th>`).join("")}</tr></thead><tbody>${k.rows.map(r=>`<tr>${r.map(c=>`<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`:'<p class="empty">没有。</p>'}</div>`)(KP.find(k=>k.key===st.kpiOpen)):""}
-  <p><button class="btn pri" data-a="export">下载 Excel 报表</button> <span id="exmsg" class="hint"></span></p>
+  <p><button class="btn pri" data-a="export">下载 Excel 报表</button> <button class="btn" data-a="printopen">${st.printOpen?"收起打印选项":"打印 / 存成 PDF（给老板看）"}</button> <span id="exmsg" class="hint"></span></p>
+  ${st.printOpen?`<div class="kpipanel"><h3>选要给老板看的内容（打勾的才会印出来）</h3>${st.printKeys.map(k=>`<label style="display:block;padding:3px 0"><input type="checkbox" data-pk="${k.key}" ${st.printSel[k.key]===false?"":"checked"}> ${k.label}${k.val!==undefined?"（"+k.val+"）":""}</label>`).join("")}
+   <p style="margin:10px 0 0"><button class="btn pri" data-a="print">打印 / 存成 PDF</button> <span id="prmsg" class="hint"></span></p></div>`:""}
   <h2 style="margin-top:18px">待核对<span style="font-weight:400;font-size:14px">（有打卡资料，但有问题）</span></h2>
   <p class="hint"><label><input type="checkbox" id="onlyOpen" ${st.onlyOpen?"checked":""}> 只看还没处理的</label>（已更正 ${items.length-open.length} 天）　<select id="revStaff" style="width:auto;display:inline-block">${staffOpts}</select></p>
   ${shown.length?shown.map(({r,ev})=>{const o=(st.roster.ovr[r.s.id]||{})[ev.d]||{};
@@ -488,7 +506,7 @@ function exportXlsx(){
 /* ---------- shell ---------- */
 function lock(){ // 只读帐号:所有会改资料的输入框和按钮都不能按(切换分页、只看还没处理的、下载报表照常可用)
   main.querySelectorAll("input,select,textarea,button").forEach(el=>{
-    if(el.id==="onlyOpen"||el.id==="revStaff"||el.dataset.a==="export")return;
+    if(el.id==="onlyOpen"||el.id==="revStaff"||el.dataset.pk||["export","print","printopen"].includes(el.dataset.a))return;
     el.disabled=true});
 }
 function render(){
@@ -503,6 +521,11 @@ main.addEventListener("click",e=>{
   const p=e.target.closest("[data-p]");if(p){if(!canEdit)return;st.paint=p.dataset.p;render();return}
   const b=e.target.closest("[data-a]");if(!b)return;const a=b.dataset.a;
   if(a==="export"){exportXlsx();return}
+  if(a==="printopen"){st.printOpen=!st.printOpen;render();return}
+  if(a==="print"){const keys=(st.printKeys||[]).filter(k=>st.printSel[k.key]!==false).map(k=>k.key);
+    if(!keys.length){$("#prmsg").textContent="请至少打勾一项";return}
+    let el=document.getElementById("printArea");if(!el){el=document.createElement("div");el.id="printArea";document.body.appendChild(el)}
+    el.innerHTML=st.printBuild(keys);window.onafterprint=()=>{el.remove()};window.print();return}
   if(!canEdit)return;
   if(a==="add"){st.staff.push({id:uid(),name:"",punch:"",punch2:"",mode:""});save("staff",0);render();main.querySelector("tr:last-child input")?.focus()}
   if(a==="import"){const have=new Set(st.staff.flatMap(s=>[s.punch,s.punch2]));punchNames().filter(n=>!have.has(n)).forEach(n=>st.staff.push({id:uid(),name:n,punch:n,punch2:"",mode:""}));save("staff",0);render()}
