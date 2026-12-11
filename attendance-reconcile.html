@@ -177,7 +177,8 @@ async function load(){
     st.staff=a.data.map(r=>({id:r.id,name:r.name||"",punch:r.punch_name||"",punch2:r.punch_name2||"",mode:r.punch_mode||"",pt:!!r.is_pt}));
     st.ptCol=a.data.some(r=>"is_pt" in r);
     b.data.forEach(r=>{const arr=Array(31).fill("");(Array.isArray(r.codes)?r.codes:[]).forEach((v,i)=>{if(i<31)arr[i]=v||""});st.roster.codes[r.staff_id]=arr});
-    c.data.forEach(r=>{(st.roster.ovr[r.staff_id]||(st.roster.ovr[r.staff_id]={}))[r.day]={t:r.times||"",note:r.note||""}});
+    c.data.forEach(r=>{(st.roster.ovr[r.staff_id]||(st.roster.ovr[r.staff_id]={}))[r.day]={t:r.times||"",note:r.note||"",h:r.paid_hours==null?undefined:+r.paid_hours}});
+    st.hCol=c.data.some(r=>"paid_hours" in r);
     d.data.forEach(r=>{const y=+r.month.slice(0,4),m=+r.month.slice(5);
       if(r.source==="machine")st.punch={file:r.file_name||"",format:r.format||"",year:y,month:m,people:r.people||{}};
       if(r.source==="feedme")st.feedme={year:y,month:m,people:r.people||{}}});
@@ -215,7 +216,7 @@ function save(kind,delay=700){
 async function flushAll(){Object.keys(timers).forEach(k=>{clearTimeout(timers[k]);delete timers[k];persist(k)});await queue}
 function saveOvr(id,d){
   const store=st.store,month=st.month,o=(st.roster.ovr[id]||{})[d];
-  if(o)task(()=>up("att_override",[{store,month,staff_id:id,day:+d,times:o.t||"",note:o.note||""}],"store,month,staff_id,day"));
+  if(o)task(()=>up("att_override",[{store,month,staff_id:id,day:+d,times:o.t||"",note:o.note||"",...(st.hCol||st.hUsed||o.h!=null?{paid_hours:o.h==null?null:o.h}:{})}],"store,month,staff_id,day"));
   else task(()=>del("att_override",{store,month,staff_id:id,day:+d}));
 }
 async function switchTo(store,month){
@@ -340,17 +341,23 @@ function compute(){
   let cutoff=0;for(const n in people)for(const d in people[n])cutoff=Math.max(cutoff,+d||0);
   out.cutoff=cutoff;out.partial=st.month===cur;
   for(const s of st.staff){
-    const codes=st.roster.codes[s.id]||[],days=[],sum={s,work:0,late:0,lateMin:0,ded:0,early:0,earlyMin:0,back:0,backMin:0,flag:0,rev:0,F:0,FD:0,"½":0,AL:0,MC:0,UL:0,PH:0,O:0,hours:0};
+    const codes=st.roster.codes[s.id]||[],days=[],sum={s,work:0,late:0,lateMin:0,ded:0,early:0,earlyMin:0,back:0,backMin:0,flag:0,rev:0,F:0,FD:0,"½":0,AL:0,MC:0,UL:0,PH:0,O:0,hours:0,paid:0,paidPend:0};
     const ra=s.punch?people[s.punch]:null,rb=s.punch2?people[s.punch2]:null;let rec=ra||rb;
     if(ra&&rb){rec={};for(const d of new Set([...Object.keys(ra),...Object.keys(rb)])){
       if(ra[d]&&rb[d])rec[d]={t:[...ra[d].t,...rb[d].t],slots:null,merged:true};else rec[d]=ra[d]||rb[d]}}
     for(let d=1;d<=N;d++){
       const code=codes[d-1]||"";
       const o=(st.roster.ovr[s.id]||{})[d];const ev=evalDay(code,dateOf(d),rec?rec[d]:null,o,s.mode);ev.d=d;if(s.pt&&ev.status==="ok"){ev.deduct=0;ev.dedStart=0;ev.dedBack=0} // 兼职 PT:迟到只记录,不扣款
-     
+      if(s.pt&&ev.status==="ok"&&SHIFTS[code]){ // 兼职 PT 出粮时数:准时(或提早到)= 排班整班时数,早到的不算钱;迟到 >5 分钟或提早下班 >20 分钟,要你自己填
+        const H=SHIFTS[code][ev.we?"we":"wd"].reduce((a,[x,y])=>a+toMin(y)-toMin(x),0)/60,why=[];
+        if(ev.late>5)why.push("上班迟到 "+ev.late+" 分钟");if(ev.backLate>5)why.push("休息迟回 "+ev.backLate+" 分钟");
+        if(ev.early>20)why.push("提早 "+ev.early+" 分钟下班");if(ev.breakEarly>20)why.push("休息提早 "+ev.breakEarly+" 分钟出去");
+        ev.sched=H;if(why.length)ev.needH=why.join("、");
+        if(o&&o.h!=null)ev.paid=o.h;else if(why.length)ev.paidPend=true;else ev.paid=H}
       if(ev.status==="review"&&o&&o.note&&!o.t){ev.status="checked";ev.ovr=true}if(ev.status==="review"&&out.partial&&d>cutoff&&!ev.raw.length&&!(o&&o.t))ev.pending=true;days.push(ev);
       if(code==="½6")sum["½"]++;else if(code in sum&&code!=="s")sum[code]++; // ½6 也算进「½」半天班天数
       if(ev.status==="review"&&!ev.pending)sum.rev++;
+      if(ev.paid!=null)sum.paid+=ev.paid;if(ev.paidPend)sum.paidPend++;
       if(ev.status==="ok"){sum.work++;sum.hours+=ev.hours;if(ev.late>0){sum.late++;sum.lateMin+=ev.late}sum.ded+=ev.deduct;
         if(ev.early>0){sum.early++;sum.earlyMin+=ev.early}if(ev.backLate>0){sum.back++;sum.backMin+=ev.backLate}if(ev.flag)sum.flag++}
     }
@@ -377,17 +384,20 @@ function renderResult(){
   const fl=[];R.forEach(r=>r.days.forEach(ev=>{if(ev.status==="ok"&&ev.flag)fl.push({r,ev})}));
   const ptL=[];RP.forEach(r=>r.days.forEach(ev=>{if(ev.status==="ok"&&(ev.late>0||ev.backLate>0))ptL.push({r,ev})}));
   const unm=R.filter(r=>r.noPunch||r.missing);
+  const hrs=[];RP.forEach(r=>r.days.forEach(ev=>{if(ev.needH)hrs.push({r,ev})}));
+  const hrsOpen=hrs.filter(x=>x.ev.paidPend);
   if(st.revStaff&&!R.some(r=>r.s.id===st.revStaff))st.revStaff="";
   const pool=st.onlyOpen?open:items;
   const shown=st.revStaff?pool.filter(x=>x.r.s.id===st.revStaff):pool;
+  const hShown=(st.onlyOpen?hrsOpen:hrs).filter(x=>!st.revStaff||x.r.s.id===st.revStaff);
   const cnt=id=>pool.filter(x=>x.r.s.id===id).length;
   const staffOpts='<option value="">全部员工（'+pool.length+'）</option>'+R.filter(r=>cnt(r.s.id)||r.s.id===st.revStaff).map(r=>`<option value="${esc(r.s.id)}" ${r.s.id===st.revStaff?"selected":""}>${esc(r.s.name)}${r.s.pt?"（PT）":""}（${cnt(r.s.id)}）</option>`).join("");
-  const sumTable=(rows,pt)=>rows.length?`<div class="scroll"><table><thead><tr><th>员工</th><th class="n">上班天数</th><th class="n">迟到次数</th><th class="n">迟到分钟</th>${pt?"":'<th class="n">扣 BONUS</th>'}<th class="n">早退次数</th><th class="n">休息迟回</th><th class="n">提早＞10分</th><th class="n">待核对</th><th class="n">F</th><th class="n">FD</th><th class="n">½</th>${pt?"":'<th class="n">AL</th><th class="n">MC</th><th class="n">UL</th>'}<th class="n">工作时数</th></tr></thead><tbody>
-  ${rows.map(({s,sum})=>`<tr><td>${esc(s.name)}</td><td class="n">${sum.work}</td><td class="n">${sum.late}</td><td class="n">${sum.lateMin}</td>${pt?"":`<td class="n">${sum.ded?"RM"+sum.ded:"—"}</td>`}<td class="n">${sum.early}</td><td class="n">${sum.back}</td><td class="n ${sum.flag?"bad":""}">${sum.flag}</td><td class="n ${sum.rev?"bad":""}">${sum.rev}</td><td class="n">${sum.F}</td><td class="n">${sum.FD}</td><td class="n">${sum["½"]}</td>${pt?"":`<td class="n">${sum.AL}</td><td class="n">${sum.MC}</td><td class="n">${sum.UL}</td>`}<td class="n">${sum.hours.toFixed(1)}</td></tr>`).join("")}
+  const sumTable=(rows,pt)=>rows.length?`<div class="scroll"><table><thead><tr><th>员工</th><th class="n">上班天数</th><th class="n">迟到次数</th><th class="n">迟到分钟</th>${pt?"":'<th class="n">扣 BONUS</th>'}<th class="n">早退次数</th><th class="n">休息迟回</th><th class="n">提早＞10分</th><th class="n">待核对</th><th class="n">F</th><th class="n">FD</th><th class="n">½</th>${pt?"":'<th class="n">AL</th><th class="n">MC</th><th class="n">UL</th>'}<th class="n">工作时数</th>${pt?'<th class="n">出粮时数</th>':""}</tr></thead><tbody>
+  ${rows.map(({s,sum})=>`<tr><td>${esc(s.name)}</td><td class="n">${sum.work}</td><td class="n">${sum.late}</td><td class="n">${sum.lateMin}</td>${pt?"":`<td class="n">${sum.ded?"RM"+sum.ded:"—"}</td>`}<td class="n">${sum.early}</td><td class="n">${sum.back}</td><td class="n ${sum.flag?"bad":""}">${sum.flag}</td><td class="n ${sum.rev?"bad":""}">${sum.rev}</td><td class="n">${sum.F}</td><td class="n">${sum.FD}</td><td class="n">${sum["½"]}</td>${pt?"":`<td class="n">${sum.AL}</td><td class="n">${sum.MC}</td><td class="n">${sum.UL}</td>`}<td class="n">${sum.hours.toFixed(1)}</td>${pt?`<td class="n">${sum.paid.toFixed(1)}${sum.paidPend?` <span class="bad">（另有 ${sum.paidPend} 天待填）</span>`:""}</td>`:""}</tr>`).join("")}
   </tbody></table></div>`:'<p class="empty">没有。</p>';
-  const detail=rows=>rows.length?rows.map(({s,days})=>`<details><summary>${esc(s.name)}</summary><div class="scroll"><table><thead><tr><th>日期</th><th>排班</th><th>应打卡</th><th>实际打卡</th><th class="n">迟到</th><th class="n">扣</th><th class="n">早退</th><th class="n">休息迟回</th><th>状态</th></tr></thead><tbody>
+  const detail=(rows,pt)=>rows.length?rows.map(({s,days})=>`<details><summary>${esc(s.name)}</summary><div class="scroll"><table><thead><tr><th>日期</th><th>排班</th><th>应打卡</th><th>实际打卡</th><th class="n">迟到</th><th class="n">扣</th><th class="n">早退</th><th class="n">休息迟回</th>${pt?'<th class="n">出粮时数</th>':""}<th>状态</th></tr></thead><tbody>
    ${days.filter(e=>e.code||e.raw.length).map(e=>`<tr><td>${e.d}（${e.wd}）</td><td>${esc(e.code||"—")}</td><td>${esc(planOf(e,s.mode))}</td><td>${esc((e.t||e.raw).join("  "))}${e.ovr?' <span class="tag">已更正</span>':""}</td>
-    <td class="n">${e.late?e.late+" 分":""}</td><td class="n">${e.deduct?"RM"+e.deduct:""}</td><td class="n">${e.early?e.early+" 分":""}</td><td class="n">${e.backLate?e.backLate+" 分":""}</td>
+    <td class="n">${e.late?e.late+" 分":""}</td><td class="n">${e.deduct?"RM"+e.deduct:""}</td><td class="n">${e.early?e.early+" 分":""}</td><td class="n">${e.backLate?e.backLate+" 分":""}</td>${pt?`<td class="n">${e.paid!=null?e.paid:e.paidPend?'<span class="bad">待填</span>':""}</td>`:""}
     <td>${e.pending?'<span class="tag">还没上传</span>':e.status==="review"?'<span class="bad">'+esc(e.issue)+"</span>":e.status==="checked"?"已核对："+esc(e.note):e.status==="off"?"休息":e.status==="ok"?(e.flag?'<span class="bad">'+esc(e.flag)+"</span>":"✓"):""}</td></tr>`).join("")}
    </tbody></table></div></details>`).join(""):'<p class="empty">没有。</p>';
   main.innerHTML=`<div class="pane"><h2>${STORE[st.store]} ${st.month} 对账结果</h2>
@@ -400,6 +410,7 @@ function renderResult(){
    <div class="kpi"><b>${tot.early}</b><span>次早退</span></div>
    <div class="kpi"><b>${tot.flag}</b><span>次提早超过 10 分钟</span></div>
    <div class="kpi"><b>${tot.F}</b><span>天 F 顶班</span></div>
+   ${hrsOpen.length?`<div class="kpi"><b>${hrsOpen.length}</b><span>天 PT 出粮时数待填</span></div>`:""}
    ${RP.length?`<div class="kpi"><b>${ptLate}</b><span>次 PT 迟到（不扣款）</span></div>`:""}</div>
   <p><button class="btn pri" data-a="export">下载 Excel 报表</button> <span id="exmsg" class="hint"></span></p>
   <h2 style="margin-top:18px">待核对<span style="font-weight:400;font-size:14px">（有打卡资料，但有问题）</span></h2>
@@ -413,6 +424,15 @@ function renderResult(){
      <input class="t" data-o="note" placeholder="备注（只填备注＝标记已核对）" value="${esc(o.note||"")}" style="flex:1 1 120px"></div>
      <div class="row" style="margin-top:6px"><button class="btn pri" data-a="ovr">保存更正</button>${o.t||o.note?'<button class="btn" data-a="unovr">清除更正</button>':""}</div></div></div>`}).join("")
    :'<p class="empty">没有需要核对的日子。</p>'}
+  ${hrs.length?`<h2 style="margin-top:22px">兼职 PT 出粮时数待填<span style="font-weight:400;font-size:14px">（迟到或提早下班的日子）</span></h2>
+  <p class="hint">PT 准时（或提早到）打卡，系统按排班整班时数算，早来的不算钱。迟到超过 5 分钟、提早下班超过 20 分钟的，请你填实际要出粮几小时。</p>
+  ${hShown.length?hShown.map(({r,ev})=>{const o=(st.roster.ovr[r.s.id]||{})[ev.d]||{};
+   return`<div class="rv ${ev.paidPend?"":"done"}" data-id="${esc(r.s.id)}" data-d="${ev.d}">
+    <div><div class="who">${ptTag(r.s)}</div><div>${ev.d}号（${ev.wd}）· 排班 <b>${esc(ev.code)}</b> · 应打卡 ${esc(planOf(ev,r.s.mode))}（整班 ${ev.sched} 小时）</div>
+     <div class="iss">${ev.paidPend?esc(ev.needH):"已填 "+ev.paid+" 小时 ✓（"+esc(ev.needH)+"）"}</div></div>
+    <div><div class="hint" style="margin:0">打卡机记录</div>${slotsHtml(ev)}</div>
+    <div><div class="row"><input class="t" data-o="h" type="number" step="0.25" min="0" placeholder="实际出粮几小时，如 4.5" value="${o.h!=null?o.h:""}" style="flex:1 1 200px"></div>
+     <div class="row" style="margin-top:6px"><button class="btn pri" data-a="ovrh">保存时数</button>${o.h!=null?'<button class="btn" data-a="unovrh">清除</button>':""}</div></div></div>`}).join(""):'<p class="empty">没有需要填的。</p>'}`:""}
   ${pend.length?`<h2 style="margin-top:22px">还没上传打卡的日子<span style="font-weight:400;font-size:14px">（打卡资料到 ${R.cutoff} 号为止）</span></h2>
   <p class="hint">这些日子打卡资料还没上传，所以不算有问题。上传新的打卡文件后会自动计算，不用在这里处理。</p>
   <div class="scroll"><table class="stack"><thead><tr><th>员工</th><th class="n">天数</th><th>还没上传的日子（排班）</th></tr></thead><tbody>${R.filter(r=>pend.some(x=>x.r===r)).map(r=>{const l=pend.filter(x=>x.r===r);return`<tr><td>${ptTag(r.s)}</td><td class="n">${l.length}</td><td>${l.map(({ev})=>ev.d+"号（"+ev.wd+"）"+esc(ev.code)).join("　")}</td></tr>`}).join("")}</tbody></table></div>`:""}
@@ -426,20 +446,20 @@ function renderResult(){
   ${RP.length?`<h2 style="margin-top:22px">每人汇总（兼职 PT，迟到不扣款）</h2>${sumTable(RP,true)}`:""}
   <h2 style="margin-top:22px">每日明细${RP.length?"（正职员工）":""}</h2>
   ${detail(RN)}
-  ${RP.length?`<h2 style="margin-top:22px">每日明细（兼职 PT）</h2>${detail(RP)}`:""}</div>`;
+  ${RP.length?`<h2 style="margin-top:22px">每日明细（兼职 PT）</h2>${detail(RP,true)}`:""}</div>`;
 }
 function exportXlsx(){
   const R=compute(),m=$("#exmsg");
-  const sum=[["员工","类型","打卡机名字","上班天数","迟到次数","迟到分钟","扣BONUS(RM)","早退次数","早退分钟","休息迟回次数","休息迟回分钟","提早超过10分次数","待核对天数","F","FD","半天½","AL","MC","UL","PH","O","工作时数"]];
-  [...R.filter(r=>!r.s.pt),...R.filter(r=>r.s.pt)].forEach(({s,sum:x})=>sum.push([s.name,s.pt?"兼职PT":"正职",[s.punch,s.punch2].filter(Boolean).join(" + "),x.work,x.late,x.lateMin,x.ded,x.early,x.earlyMin,x.back,x.backMin,x.flag,x.rev,x.F,x.FD,x["½"],x.AL,x.MC,x.UL,x.PH,x.O,+x.hours.toFixed(2)]));
-  const det=[["员工","类型","日期","星期","排班","应打卡","实际打卡","已更正","上班迟到(分)","休息迟回(分)","扣BONUS(RM)","休息提早出(分)","放工提早(分)","工作时数","状态","特别备注","备注"]];
+  const sum=[["员工","类型","打卡机名字","上班天数","迟到次数","迟到分钟","扣BONUS(RM)","早退次数","早退分钟","休息迟回次数","休息迟回分钟","提早超过10分次数","待核对天数","F","FD","半天½","AL","MC","UL","PH","O","工作时数","出粮时数(PT)","出粮时数待填天数(PT)"]];
+  [...R.filter(r=>!r.s.pt),...R.filter(r=>r.s.pt)].forEach(({s,sum:x})=>sum.push([s.name,s.pt?"兼职PT":"正职",[s.punch,s.punch2].filter(Boolean).join(" + "),x.work,x.late,x.lateMin,x.ded,x.early,x.earlyMin,x.back,x.backMin,x.flag,x.rev,x.F,x.FD,x["½"],x.AL,x.MC,x.UL,x.PH,x.O,+x.hours.toFixed(2),s.pt?+x.paid.toFixed(2):"",s.pt?x.paidPend:""]));
+  const det=[["员工","类型","日期","星期","排班","应打卡","实际打卡","已更正","上班迟到(分)","休息迟回(分)","扣BONUS(RM)","休息提早出(分)","放工提早(分)","工作时数","出粮时数(PT)","状态","特别备注","备注"]];
   const fla=[["员工","日期","星期","排班","应打卡","实际打卡","备注"]];
   const pnd=[["员工","日期","星期","排班","应打卡"]];
   const ptl=[["员工","日期","星期","排班","应打卡","实际打卡","上班迟到(分)","休息迟回(分)"]];
   const rev=[["员工","日期","星期","排班","打卡机记录","问题","更正时间","备注"]];
   R.forEach(({s,days})=>days.forEach(e=>{if(!e.code&&!e.raw.length)return;
     const ds=st.month+"-"+String(e.d).padStart(2,"0");
-    det.push([s.name,s.pt?"兼职PT":"正职",ds,e.wd,e.code,planOf(e,s.mode),(e.t||e.raw).join(" "),e.ovr?"是":"",e.late||"",e.backLate||"",e.deduct||"",e.breakEarly||"",e.early||"",e.hours?+e.hours.toFixed(2):"",e.pending?"还没上传":e.status==="review"?e.issue:e.status==="checked"?"已核对："+e.issue:e.status==="off"?"休息":"OK",e.flag||"",e.note||""]);
+    det.push([s.name,s.pt?"兼职PT":"正职",ds,e.wd,e.code,planOf(e,s.mode),(e.t||e.raw).join(" "),e.ovr?"是":"",e.late||"",e.backLate||"",e.deduct||"",e.breakEarly||"",e.early||"",e.hours?+e.hours.toFixed(2):"",s.pt?(e.paid!=null?e.paid:e.paidPend?"待填":""):"",e.pending?"还没上传":e.status==="review"?e.issue:e.status==="checked"?"已核对："+e.issue:e.status==="off"?"休息":"OK",e.flag||"",e.note||""]);
     if(s.pt&&e.status==="ok"&&(e.late>0||e.backLate>0))ptl.push([s.name,ds,e.wd,e.code,e.plan,e.t.join(" "),e.late||"",e.backLate||""]);
     if(e.status==="ok"&&e.flag)fla.push([s.name,ds,e.wd,e.code,e.plan,e.t.join(" "),e.flag]);
     if(e.pending){pnd.push([s.name,ds,e.wd,e.code,planOf(e,s.mode)]);return}
@@ -481,7 +501,13 @@ main.addEventListener("click",e=>{
   if(a==="clear"){if(st.clearArm){st.roster.codes={};st.clearArm=false;const store=st.store,month=st.month;task(()=>del("att_roster",{store,month}))}else st.clearArm=true;render()}
   if(a==="ovr"||a==="unovr"){const box=b.closest(".rv"),id=box.dataset.id,d=box.dataset.d;
     const o=st.roster.ovr[id]||(st.roster.ovr[id]={});
-    if(a==="unovr")delete o[d];else{const t=box.querySelector('[data-o="t"]').value.trim(),n=box.querySelector('[data-o="note"]').value.trim();if(t||n)o[d]={t,note:n};else delete o[d]}
+    const h=(o[d]||{}).h; // 出粮时数是另外存的,更正打卡时间时不要弄丢
+    if(a==="unovr"){if(h!=null)o[d]={t:"",note:"",h};else delete o[d]}else{const t=box.querySelector('[data-o="t"]').value.trim(),n=box.querySelector('[data-o="note"]').value.trim();if(t||n||h!=null)o[d]={t,note:n,h};else delete o[d]}
+    saveOvr(id,d);render()}
+  if(a==="ovrh"||a==="unovrh"){const box=b.closest(".rv"),id=box.dataset.id,d=box.dataset.d;
+    const o=st.roster.ovr[id]||(st.roster.ovr[id]={}),cur=o[d]||{t:"",note:""};
+    if(a==="unovrh")delete cur.h;else{const v=parseFloat(box.querySelector('[data-o="h"]').value);if(!(v>=0)){box.querySelector('[data-o="h"]').focus();return}cur.h=v;st.hUsed=true}
+    if(cur.t||cur.note||cur.h!=null)o[d]=cur;else delete o[d];
     saveOvr(id,d);render()}
   if(a==="fm")readFeedme();
   if(a==="fmclear"){if(st.fmArm){st.fmArm=false;st.feedme=null;const store=st.store,month=st.month;task(()=>del("att_punch",{store,month,source:"feedme"}));render()}else{st.fmArm=true;render()}}

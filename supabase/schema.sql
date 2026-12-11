@@ -296,6 +296,7 @@ create table public.att_override (
   day int not null check (day between 1 and 31),
   times text not null default '',   -- '10:02 15:00 16:40 22:00'
   note text not null default '',
+  paid_hours numeric,                -- 兼职 PT 出粮时数(迟到/提早下班的日子由人工填)
   updated_at timestamptz default now(),
   primary key (store, month, staff_id, day)
 );
