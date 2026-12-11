@@ -79,7 +79,7 @@ function parseFeedme(text){
 /* evaluate one staff-day */
 function evalDay(code,date,rec,ovr,mode){
   const wd=["日","一","二","三","四","五","六"][date.getDay()],we=date.getDay()===0||date.getDay()===6;
-  const raw=rec?rec.t:[];const useOvr=ovr&&ovr.t;const t=useOvr?ovr.t.split(/[\s,，]+/).filter(Boolean):raw;
+  const raw=rec?rec.t:[];const useOvr=ovr&&ovr.t;const t=useOvr?ovr.t.split(/[\s,，–—~\-]+/).filter(Boolean):raw;
   const base={code,wd,we,raw,fm:rec&&!rec.merged?rec.fm:null,slots:rec?rec.slots:null,ovr:!!useOvr,note:ovr&&ovr.note||""};
   const review=msg=>({...base,status:"review",issue:msg});
   if(!useOvr&&rec&&rec.merged)return review("两个打卡 ID 当天都有记录，请核对");
