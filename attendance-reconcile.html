@@ -71,6 +71,8 @@ body.ro .grid td.c{cursor:default}
 .kpi{border:1px solid var(--line);border-radius:10px;padding:10px 14px}
 .kpi b{display:block;font-size:clamp(24px,4vw,32px);line-height:1.1;color:var(--red);font-variant-numeric:tabular-nums}
 .kpi span{font-size:13px;color:var(--mut)}
+.kpi[data-k]{cursor:pointer}.kpi[data-k]:hover{border-color:var(--red)}.kpi.on{border-color:var(--red);background:#fdf3f3}
+.kpipanel{border:1px solid var(--red);border-radius:10px;padding:12px 14px;margin:-6px 0 18px}.kpipanel h3{margin:0 0 6px;font-size:16px}
 .rv{border:1px solid var(--line);border-left:4px solid var(--warn);border-radius:8px;padding:10px 12px;margin-bottom:8px;display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1.2fr) minmax(0,1.6fr);gap:8px 14px;align-items:start}
 .rv.done{border-left-color:var(--ok)}
 .rv .who{font-weight:700}.rv .iss{color:var(--warn);font-weight:500}
@@ -120,7 +122,7 @@ const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&
 const STORE={fo:"FIRST ONE",cs:"CS FIRST ONE"};
 const now=new Date();
 const st={store:"fo",month:now.getFullYear()+"-"+String(now.getMonth()+1).padStart(2,"0"),tab:"roster",
-  staff:[],roster:{codes:{},ovr:{}},punch:null,feedme:null,paint:"A",onlyOpen:true,revStaff:"",loaded:false};
+  staff:[],roster:{codes:{},ovr:{}},punch:null,feedme:null,paint:"A",onlyOpen:true,revStaff:"",kpiOpen:"",loaded:false};
 let canEdit=false;
 const nDays=()=>{const[y,m]=st.month.split("-").map(Number);return new Date(y,m,0).getDate()};
 const dateOf=d=>{const[y,m]=st.month.split("-").map(Number);return new Date(y,m-1,d)};
@@ -400,18 +402,26 @@ function renderResult(){
     <td class="n">${e.late?e.late+" 分":""}</td><td class="n">${e.deduct?"RM"+e.deduct:""}</td><td class="n">${e.early?e.early+" 分":""}</td><td class="n">${e.backLate?e.backLate+" 分":""}</td>${pt?`<td class="n">${e.paid!=null?e.paid:e.paidPend?'<span class="bad">待填</span>':""}</td>`:""}
     <td>${e.pending?'<span class="tag">还没上传</span>':e.status==="review"?'<span class="bad">'+esc(e.issue)+"</span>":e.status==="checked"?"已核对："+esc(e.note):e.status==="off"?"休息":e.status==="ok"?(e.flag?'<span class="bad">'+esc(e.flag)+"</span>":"✓"):""}</td></tr>`).join("")}
    </tbody></table></div></details>`).join(""):'<p class="empty">没有。</p>';
+  const dt=ev=>ev.d+"号（"+ev.wd+"）",pl=(ev,s)=>esc(planOf(ev,s.mode)),tm=ev=>esc((ev.t||ev.raw||[]).join("  "));
+  const dayRows=(list,f)=>{const o=[];list.forEach(r=>r.days.forEach(ev=>{const v=f(ev,r.s);if(v)o.push(v)}));return o};
+  const lateRows=dayRows(RN,(ev,s)=>ev.status==="ok"&&(ev.late>0||ev.backLate>0)?[ptTag(s),dt(ev),esc(ev.code),pl(ev,s),tm(ev),ev.late?ev.late+" 分":"",ev.backLate?ev.backLate+" 分":"",ev.deduct?"RM"+ev.deduct:"不扣（5 分钟内）"]:null);
+  const KP=[
+   {key:"open",val:open.length,label:"天待核对（有打卡资料但有问题）",head:["员工","日期","排班","问题"],rows:open.map(({r,ev})=>[ptTag(r.s),dt(ev),esc(ev.code||"空白"),'<span class="bad">'+esc(ev.issue)+"</span>"])},
+   ...(pend.length?[{key:"pend",val:pend.length,label:"天还没上传打卡",head:["员工","日期","排班"],rows:pend.map(({r,ev})=>[ptTag(r.s),dt(ev),esc(ev.code)])}]:[]),
+   {key:"late",val:tot.late,label:"次迟到（含休息迟回"+(RP.length?"，不含 PT":"")+"）",head:["员工","日期","排班","应打卡","实际打卡","上班迟到","休息迟回","扣款"],rows:lateRows},
+   {key:"ded",val:"RM"+tot.ded,label:"扣 BONUS 合计",head:["员工","日期","排班","应打卡","实际打卡","上班迟到","休息迟回","扣款"],rows:lateRows.filter(r=>r[7].startsWith("RM"))},
+   {key:"early",val:tot.early,label:"次早退",head:["员工","日期","排班","应打卡","实际打卡","早退"],rows:dayRows(RN,(ev,s)=>ev.status==="ok"&&ev.early>0?[ptTag(s),dt(ev),esc(ev.code),pl(ev,s),tm(ev),ev.early+" 分"]:null)},
+   {key:"flag",val:tot.flag,label:"次提早超过 10 分钟",head:["员工","日期","排班","应打卡","实际打卡","备注"],rows:dayRows(RN,(ev,s)=>ev.status==="ok"&&ev.flag?[ptTag(s),dt(ev),esc(ev.code),pl(ev,s),tm(ev),'<span class="bad">'+esc(ev.flag)+"</span>"]:null)},
+   {key:"F",val:tot.F,label:"天 F 顶班",head:["员工","日期","排班","打卡"],rows:dayRows(RN,(ev,s)=>ev.code==="F"?[ptTag(s),dt(ev),"F",ev.status==="ok"?tm(ev):ev.status==="review"?'<span class="bad">'+esc(ev.issue)+"</span>":""]:null)},
+   ...(hrsOpen.length?[{key:"hrs",val:hrsOpen.length,label:"天 PT 出粮时数待填",head:["员工","日期","排班","打卡","原因"],rows:hrsOpen.map(({r,ev})=>[ptTag(r.s),dt(ev),esc(ev.code),tm(ev),esc(ev.needH)])}]:[]),
+   ...(RP.length?[{key:"ptl",val:ptLate,label:"次 PT 迟到（不扣款）",head:["员工","日期","排班","应打卡","实际打卡","上班迟到","休息迟回"],rows:ptL.map(({r,ev})=>[esc(r.s.name),dt(ev),esc(ev.code),pl(ev,r.s),tm(ev),ev.late?ev.late+" 分":"",ev.backLate?ev.backLate+" 分":""])}]:[])
+  ];
   main.innerHTML=`<div class="pane"><h2>${STORE[st.store]} ${st.month} 对账结果</h2>
   <p class="hint">打卡次数不对、时间顺序乱跳、没打卡的日子都不会自动处理，列在「待核对」给你看。你核对后可以填正确的打卡时间，程序再重新计算。${RP.length?"　兼职（PT）迟到不扣款，只记录，另外列在下面。":""}</p>
   ${unm.length?`<p class="msg">这些员工没有对到打卡资料，所以没有计算：${unm.map(r=>esc(r.s.name)+(r.noPunch?"（未配对）":"（本月文件里没有）")).join("、")}</p>`:""}
-  <div class="kpis"><div class="kpi"><b>${open.length}</b><span>天待核对（有打卡资料但有问题）</span></div>
-   ${pend.length?`<div class="kpi"><b>${pend.length}</b><span>天还没上传打卡</span></div>`:""}
-   <div class="kpi"><b>${tot.late}</b><span>次迟到（含休息迟回${RP.length?"，不含 PT":""}）</span></div>
-   <div class="kpi"><b>RM${tot.ded}</b><span>扣 BONUS 合计</span></div>
-   <div class="kpi"><b>${tot.early}</b><span>次早退</span></div>
-   <div class="kpi"><b>${tot.flag}</b><span>次提早超过 10 分钟</span></div>
-   <div class="kpi"><b>${tot.F}</b><span>天 F 顶班</span></div>
-   ${hrsOpen.length?`<div class="kpi"><b>${hrsOpen.length}</b><span>天 PT 出粮时数待填</span></div>`:""}
-   ${RP.length?`<div class="kpi"><b>${ptLate}</b><span>次 PT 迟到（不扣款）</span></div>`:""}</div>
+  <p class="hint" style="margin:0 0 6px">点下面的格子，可以看详细名单。</p>
+  <div class="kpis">${KP.map(k=>`<div class="kpi ${st.kpiOpen===k.key?"on":""}" data-k="${k.key}"><b>${k.val}</b><span>${k.label}</span></div>`).join("")}</div>
+  ${KP.find(k=>k.key===st.kpiOpen)?(k=>`<div class="kpipanel"><h3>${k.label}：${k.val}</h3>${k.rows.length?`<div class="scroll"><table class="stack"><thead><tr>${k.head.map(h=>`<th>${h}</th>`).join("")}</tr></thead><tbody>${k.rows.map(r=>`<tr>${r.map(c=>`<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`:'<p class="empty">没有。</p>'}</div>`)(KP.find(k=>k.key===st.kpiOpen)):""}
   <p><button class="btn pri" data-a="export">下载 Excel 报表</button> <span id="exmsg" class="hint"></span></p>
   <h2 style="margin-top:18px">待核对<span style="font-weight:400;font-size:14px">（有打卡资料，但有问题）</span></h2>
   <p class="hint"><label><input type="checkbox" id="onlyOpen" ${st.onlyOpen?"checked":""}> 只看还没处理的</label>（已更正 ${items.length-open.length} 天）　<select id="revStaff" style="width:auto;display:inline-block">${staffOpts}</select></p>
@@ -489,6 +499,7 @@ function render(){
   if(!canEdit)lock();
 }
 main.addEventListener("click",e=>{
+  const kp=e.target.closest(".kpi[data-k]");if(kp){st.kpiOpen=st.kpiOpen===kp.dataset.k?"":kp.dataset.k;render();return}
   const p=e.target.closest("[data-p]");if(p){if(!canEdit)return;st.paint=p.dataset.p;render();return}
   const b=e.target.closest("[data-a]");if(!b)return;const a=b.dataset.a;
   if(a==="export"){exportXlsx();return}
