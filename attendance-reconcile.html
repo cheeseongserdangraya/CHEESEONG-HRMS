@@ -67,6 +67,7 @@ body.ro .grid td.c{cursor:default}
 .k-F{background:#fee2e2;color:#991b1b}.k-FD{background:#ffedd5;color:#9a3412}.k-O{background:#e7e5e4;color:#44403c}.k-AL,.k-UL,.k-MC{background:#fef9c3;color:#713f12}
 .k-½{background:#cffafe;color:#155e75}.k-½6{background:#e0f2fe;color:#075985}.k-PH{background:#f5d0fe;color:#86198f}.k-x{background:var(--bg);color:var(--mut)}
 .legend{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:4px 16px;font-size:13px;color:var(--mut);margin-top:14px}
+.grid tr.gap td{height:16px;padding:0;border:0;background:transparent}
 .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:4px 0 18px}
 .kpi{border:1px solid var(--line);border-radius:10px;padding:10px 14px}
 .kpi b{display:block;font-size:clamp(24px,4vw,32px);line-height:1.1;color:var(--red);font-variant-numeric:tabular-nums}
@@ -182,7 +183,8 @@ async function load(){
       q("att_punch").eq("store",st.store).eq("month",st.month)]));
     if(my!==loadSeq)return; // 中途又切换了店/月份,这次的结果作废
     for(const r of[a,b,c,d])if(r.error)throw r.error;
-    st.staff=a.data.map(r=>({id:r.id,name:r.name||"",punch:r.punch_name||"",punch2:r.punch_name2||"",mode:r.punch_mode||"",pt:!!r.is_pt}));
+    st.staff=a.data.map(r=>({id:r.id,name:r.name||"",punch:r.punch_name||"",punch2:r.punch_name2||"",mode:r.punch_mode||"",pt:!!r.is_pt,gap:false}));
+    a.data.forEach((r,k)=>{if(k<a.data.length-1&&(a.data[k+1].sort_order||0)-(r.sort_order||0)>1)st.staff[k].gap=true}); // 「后面空一行」用排序号跳号记录,不用另外建栏位
     st.ptCol=a.data.some(r=>"is_pt" in r);
     b.data.forEach(r=>{const arr=Array(31).fill("");(Array.isArray(r.codes)?r.codes:[]).forEach((v,i)=>{if(i<31)arr[i]=v||""});st.roster.codes[r.staff_id]=arr});
     c.data.forEach(r=>{(st.roster.ovr[r.staff_id]||(st.roster.ovr[r.staff_id]={}))[r.day]={t:r.times||"",note:r.note||"",h:r.paid_hours==null?undefined:+r.paid_hours}});
@@ -206,7 +208,7 @@ function task(fn){
 function persist(kind){
   const store=st.store,month=st.month;
   if(kind==="staff"){
-    const rows=st.staff.map((s,i)=>({id:s.id,store,sort_order:i,name:s.name||"",punch_name:s.punch||null,punch_name2:s.punch2||null,punch_mode:s.mode||""}));
+    let ord=0;const rows=st.staff.map((s,i)=>{const so=ord;ord+=s.gap?2:1;return{id:s.id,store,sort_order:so,name:s.name||"",punch_name:s.punch||null,punch_name2:s.punch2||null,punch_mode:s.mode||""}});
     if(st.ptCol||st.ptUsed||st.staff.some(s=>s.pt))rows.forEach((r,i)=>{r.is_pt=!!st.staff[i].pt}); // 「兼职 PT」栏位:要先在 Supabase 跑过加栏位的 SQL
     if(rows.length)task(()=>up("att_staff",rows,"id"))}
   if(kind==="roster"){
@@ -241,12 +243,13 @@ function renderStaff(){
     return '<option value="">（未配对）</option>'+all.map(n=>`<option ${n===cur?"selected":""} value="${esc(n)}">${esc(n)}${pn.includes(n)?"":"（本月文件没有）"}</option>`).join("")};
   main.innerHTML=`<div class="pane"><h2>${STORE[st.store]} 员工名单</h2>
   <p class="hint">左边填排班表上的名字，右边选打卡机里对应的名字。名单每间店存一份，每个月共用。「打卡方式」：有些人休息时间不打卡，只打上班和放工，就选「只打上下班」；只有周末这样打的选「周末只打上下班」。先上传打卡文件，右边才有名字可以选。</p>
-  ${st.staff.length?`<div class="scroll"><table><thead><tr><th style="width:30%">排班表名字</th><th>打卡机名字</th><th>第二个打卡机名字<br><span style="font-weight:400">（同一人登记两次才填）</span></th><th>打卡方式</th><th>身份</th><th></th></tr></thead><tbody>
+  ${st.staff.length?`<div class="scroll"><table><thead><tr><th style="width:30%">排班表名字</th><th>打卡机名字</th><th>第二个打卡机名字<br><span style="font-weight:400">（同一人登记两次才填）</span></th><th>打卡方式</th><th>身份</th><th>排班表空一行</th><th></th></tr></thead><tbody>
   ${st.staff.map((s,i)=>`<tr data-i="${i}"><td><input class="t" data-f="name" value="${esc(s.name)}" aria-label="排班表名字"></td>
    <td><select class="t" data-f="punch" aria-label="打卡机名字">${opts(s.punch)}</select></td>
    <td><select class="t" data-f="punch2" aria-label="第二个打卡机名字">${opts(s.punch2)}</select></td>
    <td><select class="t" data-f="mode" aria-label="打卡方式">${[["","正常（休息也打卡）"],["io","只打上下班"],["weio","周末只打上下班"]].map(([v,l])=>`<option value="${v}" ${(s.mode||"")===v?"selected":""}>${l}</option>`).join("")}</select></td>
    <td><select class="t" data-f="pt" aria-label="身份">${[["","正职"],["1","兼职 PT（迟到不扣款）"]].map(([v,l])=>`<option value="${v}" ${(s.pt?"1":"")===v?"selected":""}>${l}</option>`).join("")}</select></td>
+   <td><label style="white-space:nowrap"><input type="checkbox" data-f="gap" ${s.gap?"checked":""} ${i===st.staff.length-1?"disabled":""} aria-label="这个名字后面空一行"> 后面空一行</label></td>
    <td style="white-space:nowrap"><button class="btn" data-a="up" aria-label="上移" ${i?"":"disabled"}>↑</button> <button class="btn" data-a="del">删除</button></td></tr>`).join("")}
   </tbody></table></div>`:'<p class="empty">还没有员工。可以一个一个加，或者先在 ③ 上传打卡文件，再按「从打卡文件导入名字」。</p>'}
   <div class="row" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
@@ -264,6 +267,7 @@ main.addEventListener("change",e=>{
   if(e.target.id==="revStaff"){st.revStaff=e.target.value;render();return}
   if(!canEdit)return;
   if(st.tab==="staff"&&["punch","punch2","mode"].includes(e.target.dataset.f)){const tr=e.target.closest("tr");st.staff[+tr.dataset.i][e.target.dataset.f]=e.target.value;save("staff",0)}
+  if(st.tab==="staff"&&e.target.dataset.f==="gap"){const tr=e.target.closest("tr");st.staff[+tr.dataset.i].gap=e.target.checked;save("staff",0);return}
   if(st.tab==="staff"&&e.target.dataset.f==="pt"){const tr=e.target.closest("tr");st.staff[+tr.dataset.i].pt=e.target.value==="1";st.ptUsed=true;save("staff",0);return}
   if(e.target.id==="file")readFile(e.target.files[0]);
 });
@@ -275,7 +279,7 @@ function renderRoster(){
   const head=Array.from({length:N},(_,i)=>{const d=dateOf(i+1),w=d.getDay();return`<th class="${w===0||w===6?"we":""}">${i+1}<br>${wd[w]}</th>`}).join("");
   const rows=st.staff.map(s=>{const c=st.roster.codes[s.id]||[];
     return`<tr><td class="nm">${esc(s.name||"（没名字）")}</td>${Array.from({length:N},(_,i)=>{const v=c[i]||"",w=dateOf(i+1).getDay();
-      return`<td class="c ${v?"k-"+esc(v):"k-x "+(w===0||w===6?"we":"")}" data-id="${esc(s.id)}" data-d="${i}">${esc(v)}</td>`}).join("")}</tr>`}).join("");
+      return`<td class="c ${v?"k-"+esc(v):"k-x "+(w===0||w===6?"we":"")}" data-id="${esc(s.id)}" data-d="${i}">${esc(v)}</td>`}).join("")}</tr>${s.gap&&s!==st.staff[st.staff.length-1]?`<tr class="gap"><td colspan="${N+1}"></td></tr>`:""}`}).join("");
   const sh=(k,lab)=>{const s=SHIFTS[k];const a=s.wd.map(x=>x.join("–")).join(" / "),b=s.we.map(x=>x.join("–")).join(" / ");
     return`<div><b>${k}</b> ${lab}：${a===b?a:"平日 "+a+"；周末 "+b}</div>`};
   main.innerHTML=`<div class="pane"><h2>${STORE[st.store]} ${st.month} 排班表</h2>
