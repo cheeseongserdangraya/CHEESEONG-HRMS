@@ -313,6 +313,18 @@ create table public.att_punch (
   primary key (store, month, source)
 );
 
+-- 排班员工名单配对 HRMS 员工(请假核对、迟到/OT 同步用)
+alter table public.att_staff add column if not exists emp_id uuid references public.employees(id) on delete set null;
+
+-- 打卡比对里按过「忽略」的迟到 / OT
+create table public.att_sync_skip (
+  emp_id uuid not null references public.employees(id) on delete cascade,
+  date date not null,
+  kind text not null check (kind in ('late','ot')),
+  created_at timestamptz default now(),
+  primary key (emp_id, date, kind)
+);
+
 -- ============================================================
 -- RLS:所有业务表一律 admin 全权限、boss 只读
 -- ============================================================
@@ -323,7 +335,7 @@ begin
   foreach t in array array[
     'employees','payroll_records','mc_claims','loan_records',
     'attendance_late','attendance_ot','leave_records','leave_carry','ph_records','employee_changes',
-    'att_staff','att_roster','att_override','att_punch'
+    'att_staff','att_roster','att_override','att_punch','att_sync_skip'
   ]
   loop
     execute format('alter table public.%I enable row level security;', t);

@@ -103,3 +103,23 @@ function evalDay(code,date,rec,ovr,mode){
   return{...base,status:"ok",t,late,deduct:lateDeduct(late)+lateDeduct(backLate),dedStart:lateDeduct(late),dedBack:lateDeduct(backLate),backLate,early,breakEarly,flag:flags.join("；"),hours:work/60,
     plan:segs.map(x=>x.join("–")).join(" / ")+(io?"（只打上下班）":"")}
 }
+
+/* ==== 排班打卡对账和打卡比对共用的小工具 ==== */
+// 一个员工可能在打卡机登记两次:把两个名字的记录合起来
+function staffRec(people,punch,punch2){
+  const ra=punch?people[punch]:null,rb=punch2?people[punch2]:null;
+  if(!(ra&&rb))return ra||rb||null;
+  const rec={};
+  for(const d of new Set([...Object.keys(ra),...Object.keys(rb)])){
+    if(ra[d]&&rb[d])rec[d]={t:[...ra[d].t,...rb[d].t],slots:null,merged:true};else rec[d]=ra[d]||rb[d];
+  }
+  return rec;
+}
+// 某位 HRMS 员工在某一天(YYYY-MM-DD)的请假记录
+function leaveOn(leaves,empId,ds){return leaves.filter(l=>l.employee_id===empId&&l.start_date<=ds&&(l.end_date||l.start_date)>=ds)}
+// OT:最后一次打卡比排班下班时间晚几分钟(晚 OT_MIN 分钟以上才算 OT)
+const OT_MIN=30;
+function overMinutes(ev){
+  const sh=SHIFTS[ev.code];if(!sh||!ev.t||!ev.t.length)return 0;
+  const segs=sh[ev.we?"we":"wd"];return toMin(ev.t[ev.t.length-1])-toMin(segs[segs.length-1][1]);
+}

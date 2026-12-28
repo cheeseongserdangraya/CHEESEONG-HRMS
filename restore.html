@@ -47,7 +47,8 @@ var TABLES = [
   { key:'att_staff', label:'11. 排班对账员工名单 att_staff(要比 12-14 先还原)', numeric:['sort_order'], date:[] },
   { key:'att_roster', label:'12. 排班表 att_roster', numeric:[], date:[], json:['codes'] },
   { key:'att_override', label:'13. 排班对账更正 att_override', numeric:['day'], date:[] },
-  { key:'att_punch', label:'14. 打卡资料 att_punch', numeric:[], date:[], json:['people'] }
+  { key:'att_punch', label:'14. 打卡资料 att_punch', numeric:[], date:[], json:['people'] },
+  { key:'att_sync_skip', label:'15. 打卡同步忽略记录 att_sync_skip', numeric:[], date:['date'] }
 ];
 
 (async function(){

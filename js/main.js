@@ -21,7 +21,7 @@ function switchTab(tab){
   if(tab==='pay') showPayrollTab();
   if(tab==='mc'){ populateMcEmployeeSelect(); renderMcList(); }
   if(tab==='loan'){ populateLoanEmployeeSelect(); renderLoanList(); }
-  if(tab==='att'){ populateLateEmployeeSelect(); renderLateList(); populateOtEmployeeSelect(); renderOtList(); }
+  if(tab==='att'){ loadRecSync(); populateLateEmployeeSelect(); renderLateList(); populateOtEmployeeSelect(); renderOtList(); }
   if(tab==='leave'){ populateLeaveEmployeeSelect(); renderLeaveList(); renderLeaveOverview(); renderCarryList(); }
   if(tab==='ph'){ renderPhChecklist(); renderPhSelectedTable(); renderPhHistory(); }
   if(tab==='rec'){ var rf = document.getElementById('rec-frame'); if(!rf.getAttribute('src')) rf.setAttribute('src', 'attendance-reconcile.html'); } // 排班打卡对账:第一次点进来才载入,有自己的资料表

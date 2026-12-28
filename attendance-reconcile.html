@@ -133,7 +133,7 @@ const STORE={fo:"FIRST ONE 前场 FOH",cs:"CS FIRST ONE 前场 FOH","fo-boh":"FI
 const baseOf=k=>k.replace("-boh",""),isBoh=k=>k.endsWith("-boh");
 const now=new Date();
 const st={store:"fo",month:now.getFullYear()+"-"+String(now.getMonth()+1).padStart(2,"0"),tab:"roster",
-  staff:[],roster:{codes:{},ovr:{}},punch:null,feedme:null,paint:"A",onlyOpen:true,revStaff:"",kpiOpen:"",printOpen:false,printSel:{},loaded:false};
+  staff:[],roster:{codes:{},ovr:{}},punch:null,feedme:null,paint:"A",onlyOpen:true,revStaff:"",kpiOpen:"",printOpen:false,printSel:{},emps:[],leaves:[],loaded:false};
 let canEdit=false;
 const nDays=()=>{const[y,m]=st.month.split("-").map(Number);return new Date(y,m,0).getDate()};
 const dateOf=d=>{const[y,m]=st.month.split("-").map(Number);return new Date(y,m-1,d)};
@@ -143,7 +143,7 @@ const setSave=t=>{$("#save").textContent=t};
 let saveFailed=false;
 function showErr(e){saveFailed=true;const m=(e&&e.message)||String(e);let hint="";
   if(/check constraint|att_staff_store_check/i.test(m))hint="　👉 后厨/前场的设定还没在 Supabase 开通：请先在 Supabase 的 SQL Editor 跑那两句 att_staff_store_check 的 SQL，然后重新整理页面，再重新加一次员工。";
-  else if(/is_pt|paid_hours|column/i.test(m))hint="　👉 Supabase 还少一个栏位：请先跑对应的 SQL（兼职 PT 用 is_pt，出粮时数用 paid_hours）。";
+  else if(/is_pt|paid_hours|emp_id|column/i.test(m))hint="　👉 Supabase 还少一个栏位：请先跑对应的 SQL（兼职 PT 用 is_pt，出粮时数用 paid_hours，配对 HRMS 员工用 emp_id）。";
   else if(/row-level security|permission|JWT|401|403/i.test(m))hint="　👉 没有写入权限，或登入过期了：请重新整理页面再登入。";
   const b=$("#errbar");b.textContent="⚠️ 保存失败，刚才改的资料没有存进资料库（离开这页就会不见）："+m+hint;b.style.display="block"}
 function clearErr(){saveFailed=false;const b=$("#errbar");if(b)b.style.display="none"}
@@ -188,14 +188,17 @@ async function load(){
   st.staff=[];st.roster={codes:{},ovr:{}};st.punch=null;st.feedme=null;
   try{
     const q=t=>sb.from(t).select("*");
-    const[a,b,c,d]=await withTimeout(Promise.all([
+    const[a,b,c,d,em,lv]=await withTimeout(Promise.all([
       q("att_staff").eq("store",st.store).order("sort_order").order("created_at"),
       q("att_roster").eq("store",st.store).eq("month",st.month),
       q("att_override").eq("store",st.store).eq("month",st.month),
-      q("att_punch").in("store",isBoh(st.store)?[st.store,baseOf(st.store)]:[st.store]).eq("month",st.month)]));
+      q("att_punch").in("store",isBoh(st.store)?[st.store,baseOf(st.store)]:[st.store]).eq("month",st.month),
+      sb.from("employees").select("id,name_en,name_cn,company,status"),q("leave_records")]));
     if(my!==loadSeq)return; // 中途又切换了店/月份,这次的结果作废
-    for(const r of[a,b,c,d])if(r.error)throw r.error;
-    st.staff=a.data.map(r=>({id:r.id,name:r.name||"",punch:r.punch_name||"",punch2:r.punch_name2||"",mode:r.punch_mode||"",pt:!!r.is_pt,gap:false}));
+    for(const r of[a,b,c,d,em,lv])if(r.error)throw r.error;
+    st.emps=em.data||[];st.leaves=lv.data||[];
+    st.staff=a.data.map(r=>({id:r.id,name:r.name||"",punch:r.punch_name||"",punch2:r.punch_name2||"",mode:r.punch_mode||"",pt:!!r.is_pt,gap:false,empId:r.emp_id||""}));
+    st.empCol=a.data.some(r=>"emp_id" in r);
     a.data.forEach((r,k)=>{if(k<a.data.length-1&&(a.data[k+1].sort_order||0)-(r.sort_order||0)>1)st.staff[k].gap=true}); // 「后面空一行」用排序号跳号记录,不用另外建栏位
     st.ptCol=a.data.some(r=>"is_pt" in r);
     b.data.forEach(r=>{const arr=Array(31).fill("");(Array.isArray(r.codes)?r.codes:[]).forEach((v,i)=>{if(i<31)arr[i]=v||""});st.roster.codes[r.staff_id]=arr});
@@ -223,6 +226,7 @@ function persist(kind){
   if(kind==="staff"){
     let ord=0;const rows=st.staff.map((s,i)=>{const so=ord;ord+=s.gap?2:1;return{id:s.id,store,sort_order:so,name:s.name||"",punch_name:s.punch||null,punch_name2:s.punch2||null,punch_mode:s.mode||""}});
     if(st.ptCol||st.ptUsed||st.staff.some(s=>s.pt))rows.forEach((r,i)=>{r.is_pt=!!st.staff[i].pt}); // 「兼职 PT」栏位:要先在 Supabase 跑过加栏位的 SQL
+    if(st.empCol||st.empUsed||st.staff.some(x=>x.empId))rows.forEach((r,i)=>{r.emp_id=st.staff[i].empId||null}); // 配对的 HRMS 员工
     if(rows.length)task(()=>up("att_staff",rows,"id"))}
   if(kind==="roster"){
     const rows=st.staff.filter(s=>st.roster.codes[s.id]).map(s=>({store,month,staff_id:s.id,codes:st.roster.codes[s.id].slice()}));
@@ -252,24 +256,45 @@ async function switchTo(store,month){
 /* ---------- ① staff ---------- */
 const allPeople=()=>({...(st.punch?.people||{}),...(st.feedme?.people||{})});
 function punchNames(){return Object.keys(allPeople())}
+// HRMS 员工下拉和自动配对
+const empLabel=e=>e.name_en+(e.name_cn?" "+e.name_cn:"")+"（"+(e.company||"")+"）";
+function empOpts(cur){const list=st.emps.filter(e=>(e.status||"在职")==="在职"||e.id===cur).sort((x,y)=>x.name_en.localeCompare(y.name_en));
+  const mine=baseOf(st.store)==="cs"?"CS FIRSTONE":"FIRSTONE";
+  const opt=e=>`<option value="${esc(e.id)}" ${e.id===cur?"selected":""}>${esc(empLabel(e))}</option>`;
+  return '<option value="">（未配对）</option><optgroup label="'+mine+'">'+list.filter(e=>e.company===mine).map(opt).join("")+'</optgroup><optgroup label="其他公司">'+list.filter(e=>e.company!==mine).map(opt).join("")+'</optgroup>'}
+function autoMatch(){
+  const up=x=>String(x||"").toUpperCase(),n=x=>up(x).replace(/[^A-Z0-9\u4e00-\u9fff]/g,"");
+  const words=x=>up(x).split(/[^A-Z0-9\u4e00-\u9fff]+/).filter(Boolean);
+  const active=st.emps.filter(e=>(e.status||"在职")==="在职"),mine=baseOf(st.store)==="cs"?"CS FIRSTONE":"FIRSTONE";
+  // 只在「刚好只有一个人对得上」时才配对;先看完整单字(KC → KC BASANT),4 个字母以上才看连写(YONGYONG → SAW YONG YONG)
+  const pick=list=>{const own=list.filter(e=>e.company===mine);return own.length===1?own[0]:list.length===1?list[0]:null};
+  let hit=0;
+  st.staff.forEach(s=>{if(s.empId)return;for(const raw of[s.name,s.punch]){const key=n(raw);if(key.length<2)continue;
+    let m=active.filter(e=>n(e.name_en)===key||words(e.name_en).includes(key)||(e.name_cn&&n(e.name_cn)===key));
+    if(!m.length&&key.length>=4)m=active.filter(e=>n(e.name_en).includes(key));
+    const one=pick(m);if(one){s.empId=one.id;hit++;return}}});
+  return hit}
 function renderStaff(){
   const pn=punchNames();
   const opts=cur=>{const all=[...new Set([...pn,...(cur?[cur]:[])])];
     return '<option value="">（未配对）</option>'+all.map(n=>`<option ${n===cur?"selected":""} value="${esc(n)}">${esc(n)}${pn.includes(n)?"":"（本月文件没有）"}</option>`).join("")};
   main.innerHTML=`<div class="pane"><h2>${STORE[st.store]} 员工名单</h2>
   <p class="hint">左边填排班表上的名字，右边选打卡机里对应的名字。名单每间店存一份，每个月共用。「打卡方式」：有些人休息时间不打卡，只打上班和放工，就选「只打上下班」；只有周末这样打的选「周末只打上下班」。先上传打卡文件，右边才有名字可以选。</p>
-  ${st.staff.length?`<div class="scroll"><table><thead><tr><th style="width:30%">排班表名字</th><th>打卡机名字</th><th>第二个打卡机名字<br><span style="font-weight:400">（同一人登记两次才填）</span></th><th>打卡方式</th><th>身份</th><th>排班表空一行</th><th></th></tr></thead><tbody>
+  ${st.staff.length?`<div class="scroll"><table><thead><tr><th style="width:30%">排班表名字</th><th>打卡机名字</th><th>第二个打卡机名字<br><span style="font-weight:400">（同一人登记两次才填）</span></th><th>打卡方式</th><th>身份</th><th>HRMS 员工<br><span style="font-weight:400">（请假、迟到、OT 要配对）</span></th><th>排班表空一行</th><th></th></tr></thead><tbody>
   ${st.staff.map((s,i)=>`<tr data-i="${i}"><td><input class="t" data-f="name" value="${esc(s.name)}" aria-label="排班表名字"></td>
    <td><select class="t" data-f="punch" aria-label="打卡机名字">${opts(s.punch)}</select></td>
    <td><select class="t" data-f="punch2" aria-label="第二个打卡机名字">${opts(s.punch2)}</select></td>
    <td><select class="t" data-f="mode" aria-label="打卡方式">${[["","正常（休息也打卡）"],["io","只打上下班"],["weio","周末只打上下班"]].map(([v,l])=>`<option value="${v}" ${(s.mode||"")===v?"selected":""}>${l}</option>`).join("")}</select></td>
    <td><select class="t" data-f="pt" aria-label="身份">${[["","正职"],["1","兼职 PT（迟到不扣款）"]].map(([v,l])=>`<option value="${v}" ${(s.pt?"1":"")===v?"selected":""}>${l}</option>`).join("")}</select></td>
+   <td><select class="t" data-f="empId" aria-label="HRMS 员工">${empOpts(s.empId)}</select></td>
    <td><label style="white-space:nowrap"><input type="checkbox" data-f="gap" ${s.gap?"checked":""} ${i===st.staff.length-1?"disabled":""} aria-label="这个名字后面空一行"> 后面空一行</label></td>
    <td style="white-space:nowrap"><button class="btn" data-a="up" aria-label="上移" ${i?"":"disabled"}>↑</button> <button class="btn" data-a="del">删除</button></td></tr>`).join("")}
   </tbody></table></div>`:'<p class="empty">还没有员工。可以一个一个加，或者先在 ③ 上传打卡文件，再按「从打卡文件导入名字」。</p>'}
   <div class="row" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
    <button class="btn pri" data-a="add">＋ 加一位员工</button>
-   <button class="btn" data-a="import" ${pn.length?"":"disabled"}>从打卡文件导入名字</button></div></div>`;
+   <button class="btn" data-a="import" ${pn.length?"":"disabled"}>从打卡文件导入名字</button>
+   <button class="btn" data-a="automatch">自动配对 HRMS 员工</button> <span class="hint">${st.matchMsg||""}</span></div></div>`;
+  st.matchMsg="";
 }
 main.addEventListener("input",e=>{
   if(!canEdit)return;
@@ -282,6 +307,7 @@ main.addEventListener("change",e=>{
   if(e.target.id==="revStaff"){st.revStaff=e.target.value;render();return}
   if(!canEdit)return;
   if(st.tab==="staff"&&["punch","punch2","mode"].includes(e.target.dataset.f)){const tr=e.target.closest("tr");st.staff[+tr.dataset.i][e.target.dataset.f]=e.target.value;save("staff",0)}
+  if(st.tab==="staff"&&e.target.dataset.f==="empId"){const tr=e.target.closest("tr");st.staff[+tr.dataset.i].empId=e.target.value;st.empUsed=true;save("staff",0);return}
   if(st.tab==="staff"&&e.target.dataset.f==="gap"){const tr=e.target.closest("tr");st.staff[+tr.dataset.i].gap=e.target.checked;save("staff",0);return}
   if(st.tab==="staff"&&e.target.dataset.f==="pt"){const tr=e.target.closest("tr");st.staff[+tr.dataset.i].pt=e.target.value==="1";st.ptUsed=true;save("staff",0);return}
   if(e.target.id==="file")readFile(e.target.files[0]);
@@ -370,9 +396,7 @@ function compute(){
   out.cutoff=cutoff;out.partial=st.month===cur;
   for(const s of st.staff){
     const codes=st.roster.codes[s.id]||[],days=[],sum={s,work:0,late:0,lateMin:0,ded:0,early:0,earlyMin:0,back:0,backMin:0,flag:0,rev:0,F:0,FD:0,"½":0,AL:0,MC:0,UL:0,PH:0,O:0,hours:0,paid:0,paidPend:0};
-    const ra=s.punch?people[s.punch]:null,rb=s.punch2?people[s.punch2]:null;let rec=ra||rb;
-    if(ra&&rb){rec={};for(const d of new Set([...Object.keys(ra),...Object.keys(rb)])){
-      if(ra[d]&&rb[d])rec[d]={t:[...ra[d].t,...rb[d].t],slots:null,merged:true};else rec[d]=ra[d]||rb[d]}}
+    const rec=staffRec(people,s.punch,s.punch2);
     for(let d=1;d<=N;d++){
       const code=codes[d-1]||"";
       const o=(st.roster.ovr[s.id]||{})[d];const ev=evalDay(code,dateOf(d),rec?rec[d]:null,o,s.mode);ev.d=d;if(s.pt&&ev.status==="ok"){ev.deduct=0;ev.dedStart=0;ev.dedBack=0} // 兼职 PT:迟到只记录,不扣款
@@ -382,7 +406,10 @@ function compute(){
         if(ev.early>20)why.push("提早 "+ev.early+" 分钟下班");if(ev.breakEarly>20)why.push("休息提早 "+ev.breakEarly+" 分钟出去");
         ev.sched=H;if(why.length)ev.needH=why.join("、");
         if(o&&o.h!=null)ev.paid=o.h;else if(why.length)ev.paidPend=true;else ev.paid=H}
-      if(ev.status==="review"&&o&&o.note&&!o.t){ev.status="checked";ev.ovr=true}if(ev.status==="review"&&out.partial&&d>cutoff&&!ev.raw.length&&!(o&&o.t))ev.pending=true;days.push(ev);
+      if(ev.status==="review"&&o&&o.note&&!o.t){ev.status="checked";ev.ovr=true}if(s.empId){const lv=leaveOn(st.leaves,s.empId,st.month+"-"+String(d).padStart(2,"0"));if(lv.length){ev.leave=lv;
+        // 整天请假 + 没打卡 = 对得上,不用再放进待核对
+        if(ev.status==="review"&&!ev.raw.length&&!(o&&o.t)&&lv.some(l=>+l.days>=1))ev.status="leave"}}
+      if(ev.status==="review"&&out.partial&&d>cutoff&&!ev.raw.length&&!(o&&o.t))ev.pending=true;days.push(ev);
       if(code==="½6")sum["½"]++;else if(code in sum&&code!=="s")sum[code]++; // ½6 也算进「½」半天班天数
       if(ev.status==="review"&&!ev.pending)sum.rev++;
       if(ev.paid!=null)sum.paid+=ev.paid;if(ev.paidPend)sum.paidPend++;
@@ -412,6 +439,16 @@ function renderResult(){
   const fl=[];R.forEach(r=>r.days.forEach(ev=>{if(ev.status==="ok"&&ev.flag)fl.push({r,ev})}));
   const ptL=[];RP.forEach(r=>r.days.forEach(ev=>{if(ev.status==="ok"&&(ev.late>0||ev.backLate>0))ptL.push({r,ev})}));
   const unm=R.filter(r=>r.noPunch||r.missing);
+  // 请假核对:请假管理的记录 对 打卡记录
+  const lvBad=[],lvOk=[];
+  R.forEach(r=>{if(!r.s.empId)return;r.days.forEach(ev=>{
+    const punched=ev.raw.length>0,covered=!R.partial||ev.d<=R.cutoff,what=ev.leave?ev.leave.map(l=>l.type+(+l.days<1?" "+l.days+" 天":"")).join("、"):"";
+    if(ev.leave&&punched){if(ev.leave.some(l=>+l.days>=1))lvBad.push({r,ev,what,msg:"请了假，但有打卡"});else lvOk.push({r,ev,what,msg:"部分请假，有打卡"})}
+    else if(ev.leave){if(covered)lvOk.push({r,ev,what,msg:"请假，没打卡"})}
+    else if(!punched&&covered&&!ev.ovr&&!r.noPunch&&!r.missing){
+      if(SHIFTS[ev.code])lvBad.push({r,ev,what:"没有记录",msg:"没打卡，请假管理也没有请假"});
+      else if(["AL","UL","MC"].includes(ev.code))lvBad.push({r,ev,what:"没有记录",msg:"排班写 "+ev.code+"，请假管理没有记录"})}})});
+  const noLink=st.staff.filter(x=>!x.empId);
   const hrs=[];RP.forEach(r=>r.days.forEach(ev=>{if(ev.needH)hrs.push({r,ev})}));
   const hrsOpen=hrs.filter(x=>x.ev.paidPend);
   if(st.revStaff&&!R.some(r=>r.s.id===st.revStaff))st.revStaff="";
@@ -426,11 +463,14 @@ function renderResult(){
   const detail=(rows,pt)=>rows.length?rows.map(({s,days})=>`<details><summary>${esc(s.name)}</summary><div class="scroll"><table><thead><tr><th>日期</th><th>排班</th><th>应打卡</th><th>实际打卡</th><th class="n">迟到</th><th class="n">扣</th><th class="n">早退</th><th class="n">休息迟回</th>${pt?'<th class="n">出粮时数</th>':""}<th>状态</th></tr></thead><tbody>
    ${days.filter(e=>e.code||e.raw.length).map(e=>`<tr><td>${e.d}（${e.wd}）</td><td>${esc(e.code||"—")}</td><td>${esc(planOf(e,s.mode))}</td><td>${esc((e.t||e.raw).join("  "))}${e.ovr?' <span class="tag">已更正</span>':""}</td>
     <td class="n">${e.late?e.late+" 分":""}</td><td class="n">${e.deduct?"RM"+e.deduct:""}</td><td class="n">${e.early?e.early+" 分":""}</td><td class="n">${e.backLate?e.backLate+" 分":""}</td>${pt?`<td class="n">${e.paid!=null?e.paid:e.paidPend?'<span class="bad">待填</span>':""}</td>`:""}
-    <td>${e.pending?'<span class="tag">还没上传</span>':e.status==="review"?'<span class="bad">'+esc(e.issue)+"</span>":e.status==="checked"?"已核对："+esc(e.note):e.status==="off"?"休息":e.status==="ok"?(e.flag?'<span class="bad">'+esc(e.flag)+"</span>":"✓"):""}</td></tr>`).join("")}
+    <td>${e.status==="leave"?"请假："+esc(e.leave.map(l=>l.type).join("、")):e.pending?'<span class="tag">还没上传</span>':e.status==="review"?'<span class="bad">'+esc(e.issue)+"</span>":e.status==="checked"?"已核对："+esc(e.note):e.status==="off"?"休息":e.status==="ok"?(e.flag?'<span class="bad">'+esc(e.flag)+"</span>":"✓"):""}</td></tr>`).join("")}
    </tbody></table></div></details>`).join(""):'<p class="empty">没有。</p>';
   const dt=ev=>ev.d+"号（"+ev.wd+"）",pl=(ev,s)=>esc(planOf(ev,s.mode)),tm=ev=>esc((ev.t||ev.raw||[]).join("  "));
   const dayRows=(list,f)=>{const o=[];list.forEach(r=>r.days.forEach(ev=>{const v=f(ev,r.s);if(v)o.push(v)}));return o};
   const lateRows=dayRows(RN,(ev,s)=>ev.status==="ok"&&(ev.late>0||ev.backLate>0)?[ptTag(s),dt(ev),esc(ev.code),pl(ev,s),tm(ev),ev.late?ev.late+" 分":"",ev.backLate?ev.backLate+" 分":"",ev.deduct?"RM"+ev.deduct:"不扣（5 分钟内）"]:null);
+  const lvCells=({r,ev,what,msg},bad)=>[ptTag(r.s),dt(ev),esc(ev.code||"空白"),esc(what),ev.raw.length?tm(ev):"没有打卡",bad?'<span class="bad">⚠️ '+esc(msg)+"</span>":"✓ "+esc(msg)];
+  const lvHead=["员工","日期","排班","请假管理","打卡","结果"];
+  const lvTable=(list,bad)=>`<div class="scroll"><table class="stack"><thead><tr>${lvHead.map(h=>`<th>${h}</th>`).join("")}</tr></thead><tbody>${list.map(x=>`<tr>${lvCells(x,bad).map(c=>`<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
   const KP=[
    {key:"open",val:open.length,label:"天待核对（有打卡资料但有问题）",head:["员工","日期","排班","问题"],rows:open.map(({r,ev})=>[ptTag(r.s),dt(ev),esc(ev.code||"空白"),'<span class="bad">'+esc(ev.issue)+"</span>"])},
    ...(pend.length?[{key:"pend",val:pend.length,label:"天还没上传打卡",head:["员工","日期","排班"],rows:pend.map(({r,ev})=>[ptTag(r.s),dt(ev),esc(ev.code)])}]:[]),
@@ -439,6 +479,7 @@ function renderResult(){
    {key:"early",val:tot.early,label:"次早退",head:["员工","日期","排班","应打卡","实际打卡","早退"],rows:dayRows(RN,(ev,s)=>ev.status==="ok"&&ev.early>0?[ptTag(s),dt(ev),esc(ev.code),pl(ev,s),tm(ev),ev.early+" 分"]:null)},
    {key:"flag",val:tot.flag,label:"次提早超过 10 分钟",head:["员工","日期","排班","应打卡","实际打卡","备注"],rows:dayRows(RN,(ev,s)=>ev.status==="ok"&&ev.flag?[ptTag(s),dt(ev),esc(ev.code),pl(ev,s),tm(ev),'<span class="bad">'+esc(ev.flag)+"</span>"]:null)},
    {key:"F",val:tot.F,label:"天 F 顶班",head:["员工","日期","排班","打卡"],rows:dayRows(RN,(ev,s)=>ev.code==="F"?[ptTag(s),dt(ev),"F",ev.status==="ok"?tm(ev):ev.status==="review"?'<span class="bad">'+esc(ev.issue)+"</span>":""]:null)},
+   {key:"leave",val:lvBad.length,label:"天请假对不上",head:lvHead,rows:lvBad.map(x=>lvCells(x,true))},
    ...(hrsOpen.length?[{key:"hrs",val:hrsOpen.length,label:"天 PT 出粮时数待填",head:["员工","日期","排班","打卡","原因"],rows:hrsOpen.map(({r,ev})=>[ptTag(r.s),dt(ev),esc(ev.code),tm(ev),esc(ev.needH)])}]:[]),
    ...(RP.length?[{key:"ptl",val:ptLate,label:"次 PT 迟到（不扣款）",head:["员工","日期","排班","应打卡","实际打卡","上班迟到","休息迟回"],rows:ptL.map(({r,ev})=>[esc(r.s.name),dt(ev),esc(ev.code),pl(ev,r.s),tm(ev),ev.late?ev.late+" 分":"",ev.backLate?ev.backLate+" 分":""])}]:[])
   ];
@@ -480,6 +521,10 @@ function renderResult(){
     <div><div class="hint" style="margin:0">打卡机记录</div>${slotsHtml(ev)}</div>
     <div><div class="row"><input class="t" data-o="h" type="number" step="0.25" min="0" placeholder="实际出粮几小时，如 4.5" value="${o.h!=null?o.h:""}" style="flex:1 1 200px"></div>
      <div class="row" style="margin-top:6px"><button class="btn pri" data-a="ovrh">保存时数</button>${o.h!=null?'<button class="btn" data-a="unovrh">清除</button>':""}</div></div></div>`}).join(""):'<p class="empty">没有需要填的。</p>'}`:""}
+  <h2 style="margin-top:22px">请假核对<span style="font-weight:400;font-size:14px">（请假管理 对 打卡记录）</span></h2>
+  ${noLink.length?`<p class="msg">${noLink.length} 位员工还没配对 HRMS 员工，核对不到请假：${noLink.map(x=>esc(x.name)).join("、")}。请到 ① 员工名单按「自动配对 HRMS 员工」。</p>`:""}
+  ${lvBad.length?lvTable(lvBad,true):'<p class="empty">没有对不上的。</p>'}
+  ${lvOk.length?`<details><summary>对得上的请假（${lvOk.length} 天）</summary>${lvTable(lvOk,false)}</details>`:""}
   ${pend.length?`<h2 style="margin-top:22px">还没上传打卡的日子<span style="font-weight:400;font-size:14px">（打卡资料到 ${R.cutoff} 号为止）</span></h2>
   <p class="hint">这些日子打卡资料还没上传，所以不算有问题。上传新的打卡文件后会自动计算，不用在这里处理。</p>
   <div class="scroll"><table class="stack"><thead><tr><th>员工</th><th class="n">天数</th><th>还没上传的日子（排班）</th></tr></thead><tbody>${R.filter(r=>pend.some(x=>x.r===r)).map(r=>{const l=pend.filter(x=>x.r===r);return`<tr><td>${ptTag(r.s)}</td><td class="n">${l.length}</td><td>${l.map(({ev})=>ev.d+"号（"+ev.wd+"）"+esc(ev.code)).join("　")}</td></tr>`}).join("")}</tbody></table></div>`:""}
@@ -506,7 +551,7 @@ function exportXlsx(){
   const rev=[["员工","日期","星期","排班","打卡机记录","问题","更正时间","备注"]];
   R.forEach(({s,days})=>days.forEach(e=>{if(!e.code&&!e.raw.length)return;
     const ds=st.month+"-"+String(e.d).padStart(2,"0");
-    det.push([s.name,s.pt?"兼职PT":"正职",ds,e.wd,e.code,planOf(e,s.mode),(e.t||e.raw).join(" "),e.ovr?"是":"",e.late||"",e.backLate||"",e.deduct||"",e.breakEarly||"",e.early||"",e.hours?+e.hours.toFixed(2):"",s.pt?(e.paid!=null?e.paid:e.paidPend?"待填":""):"",e.pending?"还没上传":e.status==="review"?e.issue:e.status==="checked"?"已核对："+e.issue:e.status==="off"?"休息":"OK",e.flag||"",e.note||""]);
+    det.push([s.name,s.pt?"兼职PT":"正职",ds,e.wd,e.code,planOf(e,s.mode),(e.t||e.raw).join(" "),e.ovr?"是":"",e.late||"",e.backLate||"",e.deduct||"",e.breakEarly||"",e.early||"",e.hours?+e.hours.toFixed(2):"",s.pt?(e.paid!=null?e.paid:e.paidPend?"待填":""):"",e.status==="leave"?"请假："+e.leave.map(l=>l.type).join("、"):e.pending?"还没上传":e.status==="review"?e.issue:e.status==="checked"?"已核对："+e.issue:e.status==="off"?"休息":"OK",e.flag||"",e.note||""]);
     if(s.pt&&e.status==="ok"&&(e.late>0||e.backLate>0))ptl.push([s.name,ds,e.wd,e.code,e.plan,e.t.join(" "),e.late||"",e.backLate||""]);
     if(e.status==="ok"&&e.flag)fla.push([s.name,ds,e.wd,e.code,e.plan,e.t.join(" "),e.flag]);
     if(e.pending){pnd.push([s.name,ds,e.wd,e.code,planOf(e,s.mode)]);return}
@@ -547,6 +592,7 @@ main.addEventListener("click",e=>{
     let el=document.getElementById("printArea");if(!el){el=document.createElement("div");el.id="printArea";document.body.appendChild(el)}
     el.innerHTML=st.printBuild(keys);window.onafterprint=()=>{el.remove()};window.print();return}
   if(!canEdit)return;
+  if(a==="automatch"){const n=autoMatch();st.empUsed=true;const left=st.staff.filter(x=>!x.empId).length;st.matchMsg="配对了 "+n+" 位"+(left?"，还有 "+left+" 位要你自己选":"")+"。请检查一遍有没有配错。";if(n)save("staff",0);render();return}
   if(a==="add"){st.staff.push({id:uid(),name:"",punch:"",punch2:"",mode:""});save("staff",0);render();main.querySelector("tr:last-child input")?.focus()}
   if(a==="import"){const have=new Set(st.staff.flatMap(s=>[s.punch,s.punch2]));punchNames().filter(n=>!have.has(n)).forEach(n=>st.staff.push({id:uid(),name:n,punch:n,punch2:"",mode:""}));save("staff",0);render()}
   if(a==="del"||a==="up"){const i=+b.closest("tr").dataset.i;
