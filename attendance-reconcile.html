@@ -148,7 +148,7 @@ const setSave=t=>{$("#save").textContent=t};
 let saveFailed=false;
 function showErr(e){saveFailed=true;const m=(e&&e.message)||String(e);let hint="";
   if(/check constraint|att_staff_store_check/i.test(m))hint="　👉 后厨/前场的设定还没在 Supabase 开通：请先在 Supabase 的 SQL Editor 跑那两句 att_staff_store_check 的 SQL，然后重新整理页面，再重新加一次员工。";
-  else if(/is_pt|paid_hours|emp_id|column/i.test(m))hint="　👉 Supabase 还少一个栏位：请先跑对应的 SQL（兼职 PT 用 is_pt，出粮时数用 paid_hours，配对 HRMS 员工用 emp_id）。";
+  else if(/is_pt|paid_hours|ot_ok|emp_id|column/i.test(m))hint="　👉 Supabase 还少一个栏位：请先跑对应的 SQL（兼职 PT 用 is_pt，出粮时数用 paid_hours，配对 HRMS 员工用 emp_id，OT 确认用 ot_ok）。";
   else if(/row-level security|permission|JWT|401|403/i.test(m))hint="　👉 没有写入权限，或登入过期了：请重新整理页面再登入。";
   const b=$("#errbar");b.textContent="⚠️ 保存失败，刚才改的资料没有存进资料库（离开这页就会不见）："+m+hint;b.style.display="block"}
 function clearErr(){saveFailed=false;const b=$("#errbar");if(b)b.style.display="none"}
@@ -207,7 +207,8 @@ async function load(){
     a.data.forEach((r,k)=>{if(k<a.data.length-1&&(a.data[k+1].sort_order||0)-(r.sort_order||0)>1)st.staff[k].gap=true}); // 「后面空一行」用排序号跳号记录,不用另外建栏位
     st.ptCol=a.data.some(r=>"is_pt" in r);
     b.data.forEach(r=>{const arr=Array(31).fill("");(Array.isArray(r.codes)?r.codes:[]).forEach((v,i)=>{if(i<31)arr[i]=v||""});st.roster.codes[r.staff_id]=arr});
-    c.data.forEach(r=>{(st.roster.ovr[r.staff_id]||(st.roster.ovr[r.staff_id]={}))[r.day]={t:r.times||"",note:r.note||"",h:r.paid_hours==null?undefined:+r.paid_hours}});
+    c.data.forEach(r=>{(st.roster.ovr[r.staff_id]||(st.roster.ovr[r.staff_id]={}))[r.day]={t:r.times||"",note:r.note||"",h:r.paid_hours==null?undefined:+r.paid_hours,ot:r.ot_ok==null?undefined:!!r.ot_ok}});
+    st.otCol=c.data.some(r=>"ot_ok" in r);
     st.hCol=c.data.some(r=>"paid_hours" in r);
     st.punchShared=false; // 后厨还没单独上传打卡文件时,先借用前场同一个月的打卡文件(同一台打卡机)
     [...d.data].sort((x,y)=>(x.store===st.store)-(y.store===st.store)).forEach(r=>{const y=+r.month.slice(0,4),m=+r.month.slice(5),shared=r.store!==st.store;
@@ -248,7 +249,7 @@ function save(kind,delay=700){
 async function flushAll(){Object.keys(timers).forEach(k=>{clearTimeout(timers[k]);delete timers[k];persist(k)});await queue}
 function saveOvr(id,d){
   const store=st.store,month=st.month,o=(st.roster.ovr[id]||{})[d];
-  if(o)task(()=>up("att_override",[{store,month,staff_id:id,day:+d,times:o.t||"",note:o.note||"",...(st.hCol||st.hUsed||o.h!=null?{paid_hours:o.h==null?null:o.h}:{})}],"store,month,staff_id,day"));
+  if(o)task(()=>up("att_override",[{store,month,staff_id:id,day:+d,times:o.t||"",note:o.note||"",...(st.hCol||st.hUsed||o.h!=null?{paid_hours:o.h==null?null:o.h}:{}),...(st.otCol||o.ot!==undefined?{ot_ok:o.ot==null?null:o.ot}:{})}],"store,month,staff_id,day"));
   else task(()=>del("att_override",{store,month,staff_id:id,day:+d}));
 }
 async function switchTo(store,month){
@@ -451,6 +452,16 @@ function renderResult(){
   // OT:下班比排班晚 OT_MIN 分钟以上(和「打卡比对」的待确认表同一个算法),PT 分开列
   const otList=rows=>{const o=[];rows.forEach(r=>r.days.forEach(ev=>{if(ev.status!=="ok")return;const m=overMinutes(ev);if(m>=OT_MIN)o.push({r,ev,m})}));return o};
   const otN=otList(RN),otP=otList(RP);
+  // 要你看过按「算 OT」才算数:格子的数字、打印报表、打卡比对都只认按过的
+  const otKpi=(key,list,name,note)=>{const mark=({r,ev})=>((st.roster.ovr[r.s.id]||{})[ev.d]||{}).ot;
+    const cells=({r,ev,m})=>[esc(r.s.name),ev.d+"号（"+ev.wd+"）",esc(ev.code),esc(planOf(ev,r.s.mode)),esc((ev.t||ev.raw||[]).join("  ")),m+" 分"];
+    const btns=x=>{const v=mark(x),at=`data-id="${esc(x.r.s.id)}" data-d="${x.ev.d}"`;
+      return'<div style="white-space:nowrap">'+(v==null?`<button class="btn pri" data-a="otyes" ${at}>算 OT</button> <button class="btn" data-a="otno" ${at}>不算</button>`
+        :`${v?"<b>✓ 算 OT</b>":"✗ 不算"} <button class="btn" data-a="otundo" ${at}>撤销</button>`)+"</div>"};
+    const yes=list.filter(x=>mark(x)===true),wait=list.filter(x=>mark(x)==null).length,head=["员工","日期","排班","应打卡","实际打卡","OT"];
+    return{key,val:yes.length,label:name+"（你确认过的"+note+"）",sub:wait?`<br><span class="bad">还有 ${wait} 笔等你看</span>`:"",head,rows:yes.map(cells),
+      panelHead:[...head,"算不算"],panelRows:list.map(x=>[...cells(x),btns(x)]),
+      hint:"下班晚 "+OT_MIN+" 分钟以上的都列在这里。按「算 OT」的才会算进数字和打印报表，也才会出现在「打卡比对」的待确认表。"}};
   // 请假核对:请假管理的记录 对 打卡记录
   const lvBad=[],lvOk=[];
   R.forEach(r=>{if(!r.s.empId)return;r.days.forEach(ev=>{
@@ -490,8 +501,8 @@ function renderResult(){
    {key:"ded",val:"RM"+tot.ded,label:"扣 BONUS 合计",head:["员工","日期","排班","应打卡","实际打卡","上班迟到","休息迟回","扣款"],rows:lateRows.filter(r=>r[7].startsWith("RM"))},
    {key:"early",val:tot.early,label:"次早退",head:["员工","日期","排班","应打卡","实际打卡","早退"],rows:dayRows(RN,(ev,s)=>ev.status==="ok"&&ev.early>0?[ptTag(s),dt(ev),esc(ev.code),pl(ev,s),tm(ev),ev.early+" 分"]:null)},
    {key:"flag",val:tot.flag,label:"次提早超过 10 分钟",head:["员工","日期","排班","应打卡","实际打卡","备注"],rows:dayRows(RN,(ev,s)=>ev.status==="ok"&&ev.flag?[ptTag(s),dt(ev),esc(ev.code),pl(ev,s),tm(ev),'<span class="bad">'+esc(ev.flag)+"</span>"]:null)},
-   {key:"ot",val:otN.length,label:"次 OT（下班晚 "+OT_MIN+" 分钟以上"+(RP.length?"，不含 PT":"")+"）",head:["员工","日期","排班","应打卡","实际打卡","OT"],rows:otN.map(({r,ev,m})=>[esc(r.s.name),dt(ev),esc(ev.code),pl(ev,r.s),tm(ev),m+" 分"])},
-   ...(otP.length?[{key:"otp",val:otP.length,label:"次 PT OT",head:["员工","日期","排班","应打卡","实际打卡","OT"],rows:otP.map(({r,ev,m})=>[esc(r.s.name),dt(ev),esc(ev.code),pl(ev,r.s),tm(ev),m+" 分"])}]:[]),
+   otKpi("ot",otN,"次 OT",RP.length?"，不含 PT":""),
+   ...(otP.length?[otKpi("otp",otP,"次 PT OT","")]:[]),
    {key:"F",val:tot.F,label:"天 F 顶班",head:["员工","日期","排班","打卡"],rows:dayRows(RN,(ev,s)=>ev.code==="F"?[ptTag(s),dt(ev),"F",ev.status==="ok"?tm(ev):ev.status==="review"?'<span class="bad">'+esc(ev.issue)+"</span>":""]:null)},
    {key:"leave",val:lvBad.length,label:"天请假对不上",head:lvHead,rows:lvBad.map(x=>lvCells(x,true))},
    ...(hrsOpen.length?[{key:"hrs",val:hrsOpen.length,label:"天 PT 出粮时数待填",head:["员工","日期","排班","打卡","原因"],rows:hrsOpen.map(({r,ev})=>[ptTag(r.s),dt(ev),esc(ev.code),tm(ev),esc(ev.needH)])}]:[]),
@@ -510,8 +521,8 @@ function renderResult(){
   <p class="hint">打卡次数不对、时间顺序乱跳、没打卡的日子都不会自动处理，列在「待核对」给你看。你核对后可以填正确的打卡时间，程序再重新计算。${RP.length?"　兼职（PT）迟到不扣款，只记录，另外列在下面。":""}</p>
   ${unm.length?`<p class="msg">这些员工没有对到打卡资料，所以没有计算：${unm.map(r=>esc(r.s.name)+(r.noPunch?"（未配对）":"（本月文件里没有）")).join("、")}</p>`:""}
   <p class="hint" style="margin:0 0 6px">点下面的格子，可以看详细名单。</p>
-  <div class="kpis">${KP.map(k=>`<div class="kpi ${st.kpiOpen===k.key?"on":""}" data-k="${k.key}"><b>${k.val}</b><span>${k.label}</span></div>`).join("")}</div>
-  ${KP.find(k=>k.key===st.kpiOpen)?(k=>`<div class="kpipanel"><h3>${k.label}：${k.val}</h3>${k.rows.length?`<div class="scroll"><table class="stack"><thead><tr>${k.head.map(h=>`<th>${h}</th>`).join("")}</tr></thead><tbody>${k.rows.map(r=>`<tr>${r.map(c=>`<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`:'<p class="empty">没有。</p>'}</div>`)(KP.find(k=>k.key===st.kpiOpen)):""}
+  <div class="kpis">${KP.map(k=>`<div class="kpi ${st.kpiOpen===k.key?"on":""}" data-k="${k.key}"><b>${k.val}</b><span>${k.label}${k.sub||""}</span></div>`).join("")}</div>
+  ${KP.find(k=>k.key===st.kpiOpen)?(k=>{const head=k.panelHead||k.head,rows=k.panelRows||k.rows;return`<div class="kpipanel"><h3>${k.label}：${k.val}${k.sub||""}</h3>${k.hint?`<p class="hint">${k.hint}</p>`:""}${rows.length?`<div class="scroll"><table class="stack"><thead><tr>${head.map(h=>`<th>${h}</th>`).join("")}</tr></thead><tbody>${rows.map(r=>`<tr>${r.map(c=>`<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`:'<p class="empty">没有。</p>'}</div>`})(KP.find(k=>k.key===st.kpiOpen)):""}
   <p><button class="btn pri" data-a="export">下载 Excel 报表</button> <button class="btn" data-a="printopen">${st.printOpen?"收起打印选项":"打印 / 存成 PDF（给老板看）"}</button> <span id="exmsg" class="hint"></span></p>
   ${st.printOpen?`<div class="kpipanel"><h3>选要给老板看的内容（打勾的才会印出来）</h3>${st.printKeys.map(k=>`<label style="display:block;padding:3px 0"><input type="checkbox" data-pk="${k.key}" ${st.printSel[k.key]===false?"":"checked"}> ${k.label}${k.val!==undefined?"（"+k.val+"）":""}</label>`).join("")}
    <p style="margin:10px 0 0"><button class="btn pri" data-a="print">打印 / 存成 PDF</button> <span id="prmsg" class="hint"></span></p></div>`:""}
@@ -615,13 +626,18 @@ main.addEventListener("click",e=>{
   if(a==="clear"){if(st.clearArm){st.roster.codes={};st.clearArm=false;const store=st.store,month=st.month;task(()=>del("att_roster",{store,month}))}else st.clearArm=true;render()}
   if(a==="ovr"||a==="unovr"){const box=b.closest(".rv"),id=box.dataset.id,d=box.dataset.d;
     const o=st.roster.ovr[id]||(st.roster.ovr[id]={});
-    const h=(o[d]||{}).h; // 出粮时数是另外存的,更正打卡时间时不要弄丢
-    if(a==="unovr"){if(h!=null)o[d]={t:"",note:"",h};else delete o[d]}else{const t=box.querySelector('[data-o="t"]').value.trim(),n=box.querySelector('[data-o="note"]').value.trim();if(t||n||h!=null)o[d]={t,note:n,h};else delete o[d]}
+    const{h,ot}=o[d]||{}; // 出粮时数和 OT 确认是另外存的,更正打卡时间时不要弄丢
+    if(a==="unovr"){if(h!=null||ot!=null)o[d]={t:"",note:"",h,ot};else delete o[d]}else{const t=box.querySelector('[data-o="t"]').value.trim(),n=box.querySelector('[data-o="note"]').value.trim();if(t||n||h!=null||ot!=null)o[d]={t,note:n,h,ot};else delete o[d]}
     saveOvr(id,d);render()}
   if(a==="ovrh"||a==="unovrh"){const box=b.closest(".rv"),id=box.dataset.id,d=box.dataset.d;
     const o=st.roster.ovr[id]||(st.roster.ovr[id]={}),cur=o[d]||{t:"",note:""};
     if(a==="unovrh")delete cur.h;else{const v=parseFloat(box.querySelector('[data-o="h"]').value);if(!(v>=0)){box.querySelector('[data-o="h"]').focus();return}cur.h=v;st.hUsed=true}
-    if(cur.t||cur.note||cur.h!=null)o[d]=cur;else delete o[d];
+    if(cur.t||cur.note||cur.h!=null||cur.ot!=null)o[d]=cur;else delete o[d];
+    saveOvr(id,d);render()}
+  if(a==="otyes"||a==="otno"||a==="otundo"){const id=b.dataset.id,d=b.dataset.d;
+    const o=st.roster.ovr[id]||(st.roster.ovr[id]={}),cur=o[d]||{t:"",note:""};
+    cur.ot=a==="otyes"?true:a==="otno"?false:null;
+    if(cur.t||cur.note||cur.h!=null||cur.ot!=null)o[d]=cur;else delete o[d];
     saveOvr(id,d);render()}
   if(a==="fm")readFeedme();
   if(a==="fmclear"){if(st.fmArm){st.fmArm=false;st.feedme=null;const store=st.store,month=st.month;task(()=>del("att_punch",{store,month,source:"feedme"}));render()}else{st.fmArm=true;render()}}

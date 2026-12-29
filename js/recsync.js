@@ -63,7 +63,7 @@ function computeRecSync(month, days, staff, roster, overrides, punches, skips){
     return (people[store] = all);
   }
 
-  var seen = {}, items = [], skipped = [], review = 0, unlinked = [];
+  var seen = {}, items = [], skipped = [], review = 0, otWait = 0, unlinked = [];
   staff.forEach(function(s){
     var emp = s.emp_id && employees.find(function(e){ return e.id === s.emp_id; });
     if(!emp){ unlinked.push(s.name || '(没名字)'); return; }
@@ -96,7 +96,9 @@ function computeRecSync(month, days, staff, roster, overrides, punches, skips){
         add('late', times.join(' / '), parts.join('、') + '(' + money + ')');
       }
       var over = overMinutes(ev);
-      if(over >= OT_MIN){
+      // OT 要先在「排班打卡对账」按过「算 OT」才会出现在这里
+      if(over >= OT_MIN && (!o || o.ot_ok == null) && !otRecords.some(function(r){ return r.employeeId===emp.id && r.date===date; })) otWait++;
+      if(over >= OT_MIN && o && o.ot_ok === true){
         var segs = SHIFTS[ev.code][ev.we ? 'we' : 'wd'];
         add('ot', ev.t[ev.t.length-1], 'OT ' + over + ' 分钟(排班 ' + segs[segs.length-1][1] + ' 下班)');
       }
@@ -105,7 +107,7 @@ function computeRecSync(month, days, staff, roster, overrides, punches, skips){
   var order = function(a,b){ return a.date.localeCompare(b.date) || a.name.localeCompare(b.name); };
   recSyncItems = items.sort(order);
   recSyncSkipped = skipped.sort(order);
-  recSyncInfo = { unlinked: unlinked, review: review };
+  recSyncInfo = { unlinked: unlinked, review: review, otWait: otWait };
 }
 
 function renderRecSync(){
@@ -117,6 +119,9 @@ function renderRecSync(){
   }
   if(recSyncInfo.review){
     html += '<p style="font-size:12px;color:var(--warning);">⚠️ 还有 ' + recSyncInfo.review + ' 天打卡有问题没处理(排班打卡对账的「待核对」),处理完才会出现在这里。</p>';
+  }
+  if(recSyncInfo.otWait){
+    html += '<p style="font-size:12px;color:var(--warning);">⚠️ 还有 ' + recSyncInfo.otWait + ' 笔 OT 你还没看。到「排班打卡对账 → ④ 对账结果 → OT 格子」按「算 OT」,按过的才会出现在这里。</p>';
   }
   ['late','ot'].forEach(function(kind){
     var list = recSyncItems.filter(function(x){ return x.kind===kind; });
