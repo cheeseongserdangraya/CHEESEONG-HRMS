@@ -67,6 +67,11 @@ body.ro .grid td.c{cursor:default}
 .k-F{background:#fee2e2;color:#991b1b}.k-FD{background:#ffedd5;color:#9a3412}.k-O{background:#e7e5e4;color:#44403c}.k-AL,.k-UL,.k-MC{background:#fef9c3;color:#713f12}
 .k-½{background:#cffafe;color:#155e75}.k-½6{background:#e0f2fe;color:#075985}.k-PH{background:#f5d0fe;color:#86198f}.k-x{background:var(--bg);color:var(--mut)}
 .legend{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:4px 16px;font-size:13px;color:var(--mut);margin-top:14px}
+/* 排班表往下滑时,日期那一行和名字那一栏固定住 */
+.gridwrap{overflow:auto;max-height:calc(100vh - 100px);overscroll-behavior-x:contain}
+.grid thead th{position:sticky;top:0;background:var(--bg);z-index:3;box-shadow:0 1px 0 var(--line)}
+.grid thead th.we{background:var(--soft)}
+.grid thead th.nm{z-index:4}
 .grid tr.gap td{height:16px;padding:0;border:0;background:transparent}
 .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:4px 0 18px}
 .kpi{border:1px solid var(--line);border-radius:10px;padding:10px 14px}
@@ -321,16 +326,20 @@ function renderRoster(){
   const rows=st.staff.map(s=>{const c=st.roster.codes[s.id]||[];
     return`<tr><td class="nm">${esc(s.name||"（没名字）")}</td>${Array.from({length:N},(_,i)=>{const v=c[i]||"",w=dateOf(i+1).getDay();
       return`<td class="c ${v?"k-"+esc(v):"k-x "+(w===0||w===6?"we":"")}" data-id="${esc(s.id)}" data-d="${i}">${esc(v)}</td>`}).join("")}</tr>${s.gap&&s!==st.staff[st.staff.length-1]?`<tr class="gap"><td colspan="${N+1}"></td></tr>`:""}`}).join("");
+  const old=main.querySelector(".gridwrap"),pos=old?[old.scrollLeft,old.scrollTop]:null;
   const sh=(k,lab)=>{const s=SHIFTS[k];const a=s.wd.map(x=>x.join("–")).join(" / "),b=s.we.map(x=>x.join("–")).join(" / ");
     return`<div><b>${k}</b> ${lab}：${a===b?a:"平日 "+a+"；周末 "+b}</div>`};
   main.innerHTML=`<div class="pane"><h2>${STORE[st.store]} ${st.month} 排班表</h2>
   <p class="hint">${canEdit?"先选上面的代码，再点格子；按住拖过去可以一次填一整排。改动会自动保存。":"只读：这个帐号只能查看，不能修改。"}</p>
   <div class="pal">${CODES.map(k=>`<button class="k-${esc(k)} ${st.paint===k?"on":""}" data-p="${esc(k)}">${esc(k)}</button>`).join("")}
    <button class="k-x ${st.paint===""?"on":""}" data-p="" style="border-color:${st.paint===""?"":"var(--line)"}">清除</button></div>
-  <div class="scroll"><table class="grid" id="grid"><thead><tr><th class="nm">员工</th>${head}</tr></thead><tbody>${rows}</tbody></table></div>
+  <div class="scroll gridwrap"><table class="grid" id="grid"><thead><tr><th class="nm">员工</th>${head}</tr></thead><tbody>${rows}</tbody></table></div>
   <div class="legend">${sh("A","早班/晚班")}${sh("B","午班/晚班")}${sh("C1","周末班（经理）")}${sh("C2","周末班")}${sh("F","Fullday，顶班")}${sh("FD","Fullday，固定全天班")}${sh("½","半天班")}${sh("½6","半天班（6点开始）")}
    <div><b>O</b> 休息　<b>AL</b> 年假　<b>UL</b> 无薪假　<b>MC</b> 病假　<b>PH</b> 公共假期</div></div>
   <p style="margin-top:16px"><button class="btn" data-a="clear">${st.clearArm?"再按一次确定清空":"清空本月排班"}</button></p></div>`;
+  // 表格高度扣掉上面固定的代码按钮(窗口窄时按钮会排成两行),日期那一行才不会被挡住
+  const w=main.querySelector(".gridwrap");w.style.maxHeight="calc(100vh - "+(main.querySelector(".pal").offsetHeight+20)+"px)";
+  if(pos){w.scrollLeft=pos[0];w.scrollTop=pos[1]}
 }
 let painting=false;
 function paintCell(td){
