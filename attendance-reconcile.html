@@ -199,14 +199,15 @@ async function load(){
   st.staff=[];st.roster={codes:{},ovr:{}};st.punch=null;st.feedme=null;
   try{
     const q=t=>sb.from(t).select("*");
-    const[a,b,c,d,em,lv]=await withTimeout(Promise.all([
+    const[a,b,c,d,em,lv,ot]=await withTimeout(Promise.all([
       q("att_staff").eq("store",st.store).order("sort_order").order("created_at"),
       q("att_roster").eq("store",st.store).eq("month",st.month),
       q("att_override").eq("store",st.store).eq("month",st.month),
-      q("att_punch").in("store",isBoh(st.store)?[st.store,baseOf(st.store)]:[st.store]).eq("month",st.month),
-      sb.from("employees").select("id,name_en,name_cn,company,status"),q("leave_records")]));
+      q("att_punch").in("store",[baseOf(st.store),baseOf(st.store)+"-boh"]).eq("month",st.month),
+      sb.from("employees").select("id,name_en,name_cn,company,status"),q("leave_records"),
+      q("att_staff").eq("store",isBoh(st.store)?baseOf(st.store):st.store+"-boh")])); // 另一个部门的名单
     if(my!==loadSeq)return; // 中途又切换了店/月份,这次的结果作废
-    for(const r of[a,b,c,d,em,lv])if(r.error)throw r.error;
+    for(const r of[a,b,c,d,em,lv,ot])if(r.error)throw r.error;
     st.emps=em.data||[];st.leaves=lv.data||[];
     st.staff=a.data.map(r=>({id:r.id,name:r.name||"",punch:r.punch_name||"",punch2:r.punch_name2||"",mode:r.punch_mode||"",pt:!!r.is_pt,gap:false,empId:r.emp_id||""}));
     st.empCol=a.data.some(r=>"emp_id" in r);
@@ -216,10 +217,11 @@ async function load(){
     c.data.forEach(r=>{(st.roster.ovr[r.staff_id]||(st.roster.ovr[r.staff_id]={}))[r.day]={t:r.times||"",note:r.note||"",h:r.paid_hours==null?undefined:+r.paid_hours,ot:r.ot_ok==null?undefined:!!r.ot_ok}});
     st.otCol=c.data.some(r=>"ot_ok" in r);
     st.hCol=c.data.some(r=>"paid_hours" in r);
-    st.punchShared=false; // 后厨还没单独上传打卡文件时,先借用前场同一个月的打卡文件(同一台打卡机)
-    [...d.data].sort((x,y)=>(x.store===st.store)-(y.store===st.store)).forEach(r=>{const y=+r.month.slice(0,4),m=+r.month.slice(5),shared=r.store!==st.store;
-      if(r.source==="machine"){st.punch={file:r.file_name||"",format:r.format||"",year:y,month:m,people:r.people||{}};if(shared)st.punchShared=true;else st.punchShared=false}
-      if(r.source==="feedme")st.feedme={year:y,month:m,people:r.people||{}}});
+    ["machine","feedme"].forEach(src=>{const r=mergePunch(d.data.filter(x=>x.source===src));if(!r)return; // 打卡记录整间店共用(前场+后厨)
+      const y=+r.month.slice(0,4),m=+r.month.slice(5);
+      if(src==="machine")st.punch={file:r.file_name||"",format:r.format||"",year:y,month:m,people:r.people};
+      else st.feedme={year:y,month:m,people:r.people}});
+    st.otherStaff=ot.data||[];
     setSave("");
   }catch(e){if(my!==loadSeq)return;setSave("资料读取失败："+((e&&e.message)||"请稍后重新打开"))}
   st.loaded=true;render()
@@ -233,6 +235,12 @@ function task(fn){
   queue=queue.then(fn).then(()=>{inflight--;if(!inflight&&!Object.keys(timers).length){setSave("已保存");clearErr()}},
     e=>{inflight--;setSave("保存失败："+((e&&e.message)||e));showErr(e)});
 }
+// 打卡记录存在整间店名下,前场后厨共用;顺便清掉以前后厨单独上传的那份
+function savePunch(row){
+  const store=baseOf(st.store);
+  task(async()=>{await up("att_punch",[{store,...row,uploaded_at:new Date().toISOString()}],"store,month,source");
+    await del("att_punch",{store:store+"-boh",month:row.month,source:row.source})});
+}
 function persist(kind){
   const store=st.store,month=st.month;
   if(kind==="staff"){
@@ -244,9 +252,9 @@ function persist(kind){
     const rows=st.staff.filter(s=>st.roster.codes[s.id]).map(s=>({store,month,staff_id:s.id,codes:st.roster.codes[s.id].slice()}));
     if(rows.length)task(()=>up("att_roster",rows,"store,month,staff_id"))}
   if(kind==="punch"&&st.punch){const p=st.punch;
-    task(()=>up("att_punch",[{store,month,source:"machine",file_name:p.file||null,format:p.format||null,people:p.people}],"store,month,source"))}
+    savePunch({month,source:"machine",file_name:p.file||null,format:p.format||null,people:p.people})}
   if(kind==="feedme"&&st.feedme){const f=st.feedme;
-    task(()=>up("att_punch",[{store,month,source:"feedme",file_name:null,format:"FeedMe",people:f.people}],"store,month,source"))}
+    savePunch({month,source:"feedme",file_name:null,format:"FeedMe",people:f.people})}
 }
 function save(kind,delay=700){
   if(!canEdit)return;clearTimeout(timers[kind]);setSave("未保存…");
@@ -362,10 +370,11 @@ addEventListener("pointerup",()=>{if(painting){painting=false;save("roster")}});
 /* ---------- ③ punch file ---------- */
 function renderPunch(){
   const p=st.punch,fm=st.feedme,pn=punchNames(),P=allPeople(),mapped=new Set(st.staff.flatMap(s=>[s.punch,s.punch2]).filter(Boolean));
-  main.innerHTML=`<div class="pane"><h2>${STORE[st.store]} 打卡记录</h2>
-  <p class="hint">上传打卡机导出的 .xls 文件。两间店的格式都认得；文件是哪个月份，就会存到那个月。</p>
+  const other=isBoh(st.store)?"前场":"后厨",inOther=n=>(st.otherStaff||[]).find(x=>x.punch_name===n||x.punch_name2===n);
+  main.innerHTML=`<div class="pane"><h2>${STORE[st.store].replace(/ (前场 FOH|后厨 BOH)$/,"")} 打卡记录</h2>
+  <p class="hint"><b>整间店传一次就好，前场和后厨共用。</b>上传打卡机导出的 .xls 文件。两间店的格式都认得；文件是哪个月份，就会存到那个月。</p>
   <p><input type="file" id="file" accept=".xls,.xlsx,.xml" class="btn" style="padding:8px"></p>
-  ${p?`<p class="hint">打卡机文件：${esc(p.file)}（${esc(p.year)} 年 ${esc(p.month)} 月 · ${esc(p.format)}）${st.punchShared?"　<b>（这是前场上传的同一个文件，后厨还没单独上传；后厨自己上传了就会换成后厨的）</b>":""}</p>`:'<p class="hint">这个月还没有打卡机文件。</p>'}
+  ${p?`<p class="hint">打卡机文件：${esc(p.file)}（${esc(p.year)} 年 ${esc(p.month)} 月 · ${esc(p.format)}）</p>`:'<p class="hint">这个月还没有打卡机文件。</p>'}
   <h2 style="margin-top:20px">FeedMe 打卡</h2>
   <p class="hint">在 FeedMe 后台打开打卡记录，把整个表格（名字、Clock In、Clock Out）拉选、复制，贴在下面再按「读取」。读到的名字前面会加「FeedMe」，在 ① 员工名单配对就可以。</p>
   <textarea id="fmText" class="t" style="min-height:120px;padding:8px" placeholder="在这里贴上 FeedMe 的打卡记录"></textarea>
@@ -373,9 +382,9 @@ function renderPunch(){
   <div id="fmMsg"></div>
   ${fm?`<p class="hint">已有 FeedMe 资料：${esc(fm.year)} 年 ${esc(fm.month)} 月，${Object.keys(fm.people).length} 人。再贴一次会合并进去（同一个人会用新贴的资料）。</p>`:""}
   ${pn.length?`<div class="kpis"><div class="kpi"><b>${pn.length}</b><span>打卡记录里的名字</span></div>
-   <div class="kpi"><b>${pn.filter(n=>!mapped.has(n)).length}</b><span>还没配对到名单</span></div></div>
+   <div class="kpi"><b>${pn.filter(n=>!mapped.has(n)&&!inOther(n)).length}</b><span>还没配对到名单</span></div></div>
    <div class="scroll"><table><thead><tr><th>打卡名字</th><th class="n">有打卡的天数</th><th>名单</th></tr></thead><tbody>
-   ${pn.map(n=>{const s=st.staff.find(x=>x.punch===n||x.punch2===n);return`<tr><td>${esc(n)}</td><td class="n">${Object.keys(P[n]).length}</td><td>${s?esc(s.name):'<span class="bad">未配对</span>'}</td></tr>`}).join("")}
+   ${pn.map(n=>{const s=st.staff.find(x=>x.punch===n||x.punch2===n);const o=!s&&inOther(n);return`<tr><td>${esc(n)}</td><td class="n">${Object.keys(P[n]).length}</td><td>${s?esc(s.name):o?'<span class="tag">'+other+"："+esc(o.name)+"</span>":'<span class="bad">未配对</span>'}</td></tr>`}).join("")}
    </tbody></table></div>`:""}</div>`;
 }
 async function readFeedme(){
@@ -647,7 +656,7 @@ main.addEventListener("click",e=>{
   if(a==="editclose"){st.edit=null;render();return}
   if(a==="automatch"){const n=autoMatch();st.empUsed=true;const left=st.staff.filter(x=>!x.empId).length;st.matchMsg="配对了 "+n+" 位"+(left?"，还有 "+left+" 位要你自己选":"")+"。请检查一遍有没有配错。";if(n)save("staff",0);render();return}
   if(a==="add"){st.staff.push({id:uid(),name:"",punch:"",punch2:"",mode:""});save("staff",0);render();main.querySelector("tr:last-child input")?.focus()}
-  if(a==="import"){const have=new Set(st.staff.flatMap(s=>[s.punch,s.punch2]));punchNames().filter(n=>!have.has(n)).forEach(n=>st.staff.push({id:uid(),name:n,punch:n,punch2:"",mode:""}));save("staff",0);render()}
+  if(a==="import"){const have=new Set([...st.staff.flatMap(s=>[s.punch,s.punch2]),...(st.otherStaff||[]).flatMap(s=>[s.punch_name,s.punch_name2])]);punchNames().filter(n=>!have.has(n)).forEach(n=>st.staff.push({id:uid(),name:n,punch:n,punch2:"",mode:""}));save("staff",0);render()}
   if(a==="del"||a==="up"){const i=+b.closest("tr").dataset.i;
     if(a==="up"){[st.staff[i-1],st.staff[i]]=[st.staff[i],st.staff[i-1]];save("staff",0);render()}
     else if(b.dataset.arm){const id=st.staff[i].id;st.staff.splice(i,1);delete st.roster.codes[id];delete st.roster.ovr[id];task(()=>del("att_staff",{id}));render()}else{b.dataset.arm=1;b.textContent="确定删除？"}}
@@ -669,7 +678,7 @@ main.addEventListener("click",e=>{
     if(cur.t||cur.note||cur.h!=null||cur.ot!=null)o[d]=cur;else delete o[d];
     saveOvr(id,d);render()}
   if(a==="fm")readFeedme();
-  if(a==="fmclear"){if(st.fmArm){st.fmArm=false;st.feedme=null;const store=st.store,month=st.month;task(()=>del("att_punch",{store,month,source:"feedme"}));render()}else{st.fmArm=true;render()}}
+  if(a==="fmclear"){if(st.fmArm){st.fmArm=false;st.feedme=null;const store=baseOf(st.store),month=st.month;task(async()=>{for(const k of[store,store+"-boh"])await del("att_punch",{store:k,month,source:"feedme"})});render()}else{st.fmArm=true;render()}}
 });
 $("#stores").addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;const k=b.dataset.s+(isBoh(st.store)?"-boh":"");if(k!==st.store)switchTo(k,st.month)});
 $("#depts").addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;const k=baseOf(st.store)+b.dataset.dp;if(k!==st.store)switchTo(k,st.month)});

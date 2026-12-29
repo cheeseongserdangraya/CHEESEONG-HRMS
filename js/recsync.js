@@ -56,8 +56,8 @@ function computeRecSync(month, days, staff, roster, overrides, punches, skips){
     if(people[store]) return people[store];
     var all = {};
     ['machine','feedme'].forEach(function(src){
-      var find = function(s){ return punches.find(function(p){ return p.store===s && p.source===src; }); };
-      var row = find(store) || (store.indexOf('-boh')>-1 ? find(store.replace('-boh','')) : null);
+      var base = store.replace('-boh','');
+      var row = mergePunch(punches.filter(function(p){ return p.source===src && (p.store===base || p.store===base+'-boh'); }));
       if(row) Object.assign(all, row.people || {});
     });
     return (people[store] = all);

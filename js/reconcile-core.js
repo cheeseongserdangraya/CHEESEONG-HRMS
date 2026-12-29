@@ -115,6 +115,14 @@ function staffRec(people,punch,punch2){
   }
   return rec;
 }
+// 打卡记录是整间店共用的(前场+后厨同一个文件)。以前分开上传过的话,两份合起来,资料日期比较新的那份优先
+function mergePunch(rows){
+  if(!rows.length)return null;
+  const last=r=>Math.max(0,...Object.values(r.people||{}).flatMap(x=>Object.keys(x).map(Number)));
+  const isBase=r=>r.store.endsWith("-boh")?0:1;
+  const list=[...rows].sort((a,b)=>last(a)-last(b)||isBase(a)-isBase(b));
+  return{...list[list.length-1],people:Object.assign({},...list.map(r=>r.people||{}))};
+}
 // 某位 HRMS 员工在某一天(YYYY-MM-DD)的请假记录
 function leaveOn(leaves,empId,ds){return leaves.filter(l=>l.employee_id===empId&&l.start_date<=ds&&(l.end_date||l.start_date)>=ds)}
 // OT:最后一次打卡比排班下班时间晚几分钟(晚 OT_MIN 分钟以上才算 OT)
