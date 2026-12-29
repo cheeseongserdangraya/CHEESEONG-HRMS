@@ -104,6 +104,10 @@ summary{padding:8px 12px;cursor:pointer;font-weight:500}
 @media(max-width:700px){.rv{grid-template-columns:1fr}}
 .editsheet{position:fixed;left:0;right:0;bottom:0;z-index:20;background:var(--bg);border-top:2px solid var(--red);box-shadow:0 -6px 20px rgba(0,0,0,.18);padding:10px 12px;max-height:70vh;overflow:auto}
 .editsheet .rv{margin:0}
+details.sec{border:1px solid var(--line);border-radius:10px;padding:4px 12px;margin-top:10px}
+details.sec[open]{padding-bottom:12px}
+details.sec>summary{cursor:pointer;padding:8px 0;font-weight:700}
+details.sec>summary h2{display:inline;margin:0;font-size:17px}
 @media(prefers-reduced-motion:no-preference){.pane{animation:f .18s ease-out}@keyframes f{from{opacity:.4}}}
 </style>
 </head>
@@ -444,7 +448,7 @@ const ptTag=s=>esc(s.name)+(s.pt?' <span class="tag">PT</span>':'');
 function renderResult(){
   if(!st.punch&&!st.feedme){main.innerHTML='<div class="pane"><h2>对账结果</h2><p class="empty">这个月还没有打卡记录，请先到 ③ 上传。</p></div>';return}
   const R=compute(),RN=R.filter(r=>!r.s.pt),RP=R.filter(r=>r.s.pt); // 正职 / 兼职(PT)分开看
-  const opened=new Set([...main.querySelectorAll("details[open]>summary")].map(x=>x.textContent));
+  const opened=new Set([...main.querySelectorAll("details[open]>summary")].map(x=>x.dataset.sec||x.textContent));
   // 「改时间」按钮:系统判定正常、但你发现不对的日子也能更正
   const editBtn=(id,d)=>canEdit?` <button class="btn" data-a="edit" data-id="${esc(id)}" data-d="${d}">改时间</button>`:"";
   const ref=(a,r,ev)=>(a.ref={id:r.s.id,d:ev.d},a);
@@ -571,7 +575,12 @@ function renderResult(){
   <h2 style="margin-top:22px">每日明细${RP.length?"（正职员工）":""}</h2>
   ${detail(RN)}
   ${RP.length?`<h2 style="margin-top:22px">每日明细（兼职 PT）</h2>${detail(RP,true)}`:""}</div>`;
-  main.querySelectorAll("details>summary").forEach(x=>{if(opened.has(x.textContent))x.parentNode.open=true});
+  // 格子下面的每个大段落都收起来,要看才打开(重画后,原本开着的保持打开)
+  main.querySelectorAll(".pane>h2:not(:first-child)").forEach(h=>{
+    const d=document.createElement("details"),sm=document.createElement("summary");d.className="sec";sm.dataset.sec=h.firstChild.textContent.trim();
+    h.before(d);h.removeAttribute("style");sm.append(h);d.append(sm);
+    while(d.nextSibling&&d.nextSibling.nodeName!=="H2")d.append(d.nextSibling)});
+  main.querySelectorAll("details>summary").forEach(x=>{if(opened.has(x.dataset.sec||x.textContent))x.parentNode.open=true});
   const er=st.edit&&R.find(r=>r.s.id===st.edit.id),ee=er&&er.days.find(x=>x.d===st.edit.d);
   if(ee&&canEdit){const o=(st.roster.ovr[er.s.id]||{})[ee.d]||{};
     main.insertAdjacentHTML("beforeend",`<div class="editsheet"><div class="rv" data-id="${esc(er.s.id)}" data-d="${ee.d}">
