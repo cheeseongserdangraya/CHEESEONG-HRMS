@@ -448,6 +448,9 @@ function renderResult(){
   const fl=[];R.forEach(r=>r.days.forEach(ev=>{if(ev.status==="ok"&&ev.flag)fl.push({r,ev})}));
   const ptL=[];RP.forEach(r=>r.days.forEach(ev=>{if(ev.status==="ok"&&(ev.late>0||ev.backLate>0))ptL.push({r,ev})}));
   const unm=R.filter(r=>r.noPunch||r.missing);
+  // OT:下班比排班晚 OT_MIN 分钟以上(和「打卡比对」的待确认表同一个算法),PT 分开列
+  const otList=rows=>{const o=[];rows.forEach(r=>r.days.forEach(ev=>{if(ev.status!=="ok")return;const m=overMinutes(ev);if(m>=OT_MIN)o.push({r,ev,m})}));return o};
+  const otN=otList(RN),otP=otList(RP);
   // 请假核对:请假管理的记录 对 打卡记录
   const lvBad=[],lvOk=[];
   R.forEach(r=>{if(!r.s.empId)return;r.days.forEach(ev=>{
@@ -487,6 +490,8 @@ function renderResult(){
    {key:"ded",val:"RM"+tot.ded,label:"扣 BONUS 合计",head:["员工","日期","排班","应打卡","实际打卡","上班迟到","休息迟回","扣款"],rows:lateRows.filter(r=>r[7].startsWith("RM"))},
    {key:"early",val:tot.early,label:"次早退",head:["员工","日期","排班","应打卡","实际打卡","早退"],rows:dayRows(RN,(ev,s)=>ev.status==="ok"&&ev.early>0?[ptTag(s),dt(ev),esc(ev.code),pl(ev,s),tm(ev),ev.early+" 分"]:null)},
    {key:"flag",val:tot.flag,label:"次提早超过 10 分钟",head:["员工","日期","排班","应打卡","实际打卡","备注"],rows:dayRows(RN,(ev,s)=>ev.status==="ok"&&ev.flag?[ptTag(s),dt(ev),esc(ev.code),pl(ev,s),tm(ev),'<span class="bad">'+esc(ev.flag)+"</span>"]:null)},
+   {key:"ot",val:otN.length,label:"次 OT（下班晚 "+OT_MIN+" 分钟以上"+(RP.length?"，不含 PT":"")+"）",head:["员工","日期","排班","应打卡","实际打卡","OT"],rows:otN.map(({r,ev,m})=>[esc(r.s.name),dt(ev),esc(ev.code),pl(ev,r.s),tm(ev),m+" 分"])},
+   ...(otP.length?[{key:"otp",val:otP.length,label:"次 PT OT",head:["员工","日期","排班","应打卡","实际打卡","OT"],rows:otP.map(({r,ev,m})=>[esc(r.s.name),dt(ev),esc(ev.code),pl(ev,r.s),tm(ev),m+" 分"])}]:[]),
    {key:"F",val:tot.F,label:"天 F 顶班",head:["员工","日期","排班","打卡"],rows:dayRows(RN,(ev,s)=>ev.code==="F"?[ptTag(s),dt(ev),"F",ev.status==="ok"?tm(ev):ev.status==="review"?'<span class="bad">'+esc(ev.issue)+"</span>":""]:null)},
    {key:"leave",val:lvBad.length,label:"天请假对不上",head:lvHead,rows:lvBad.map(x=>lvCells(x,true))},
    ...(hrsOpen.length?[{key:"hrs",val:hrsOpen.length,label:"天 PT 出粮时数待填",head:["员工","日期","排班","打卡","原因"],rows:hrsOpen.map(({r,ev})=>[ptTag(r.s),dt(ev),esc(ev.code),tm(ev),esc(ev.needH)])}]:[]),
