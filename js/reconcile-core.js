@@ -118,7 +118,7 @@ function staffRec(people,punch,punch2){
 // 某位 HRMS 员工在某一天(YYYY-MM-DD)的请假记录
 function leaveOn(leaves,empId,ds){return leaves.filter(l=>l.employee_id===empId&&l.start_date<=ds&&(l.end_date||l.start_date)>=ds)}
 // OT:最后一次打卡比排班下班时间晚几分钟(晚 OT_MIN 分钟以上才算 OT)
-const OT_MIN=30;
+const OT_MIN=20;
 function overMinutes(ev){
   const sh=SHIFTS[ev.code];if(!sh||!ev.t||!ev.t.length)return 0;
   const segs=sh[ev.we?"we":"wd"];return toMin(ev.t[ev.t.length-1])-toMin(segs[segs.length-1][1]);
