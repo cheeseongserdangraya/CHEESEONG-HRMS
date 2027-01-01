@@ -459,7 +459,7 @@ function renderResult(){
   const R=compute(),RN=R.filter(r=>!r.s.pt),RP=R.filter(r=>r.s.pt); // 正职 / 兼职(PT)分开看
   const opened=new Set([...main.querySelectorAll("details[open]>summary")].map(x=>x.dataset.sec||x.textContent));
   // 「改时间」按钮:系统判定正常、但你发现不对的日子也能更正
-  const editBtn=(id,d)=>canEdit?` <button class="btn" data-a="edit" data-id="${esc(id)}" data-d="${d}">改时间</button>`:"";
+  const editBtn=(id,d)=>canEdit?` <button class="btn" style="white-space:nowrap" data-a="edit" data-id="${esc(id)}" data-d="${d}">改时间</button>`:"";
   const ref=(a,r,ev)=>(a.ref={id:r.s.id,d:ev.d},a);
   const items=[];const pend=[];R.forEach(r=>r.days.forEach(ev=>{if(ev.pending)pend.push({r,ev});else if(ev.status==="review"||ev.ovr)items.push({r,ev})}));
   const open=items.filter(x=>x.ev.status==="review");
@@ -469,12 +469,12 @@ function renderResult(){
   const ptL=[];RP.forEach(r=>r.days.forEach(ev=>{if(ev.status==="ok"&&(ev.late>0||ev.backLate>0))ptL.push({r,ev})}));
   const unm=R.filter(r=>r.noPunch||r.missing);
   // OT:下班比排班晚 OT_MIN 分钟以上(和「打卡比对」的待确认表同一个算法),PT 分开列
-  const otList=rows=>{const o=[];rows.forEach(r=>r.days.forEach(ev=>{if(ev.status!=="ok")return;const m=overMinutes(ev);if(m>=OT_MIN)o.push({r,ev,m})}));return o};
+  const otList=rows=>{const o=[];rows.forEach(r=>r.days.forEach(ev=>{if(ev.status!=="ok")return;const m=overMinutes(ev);if(m>=OT_MIN)o.push({r,ev,m})}));return o.sort((a,b)=>a.ev.d-b.ev.d)}; // 按日期排,同一天照员工名单顺序
   const otN=otList(RN),otP=otList(RP);
   // 要你看过按「算 OT」才算数:格子的数字、打印报表、打卡比对都只认按过的
   const mark=({r,ev})=>((st.roster.ovr[r.s.id]||{})[ev.d]||{}).ot;
   // 还没确认的 OT(正职 + PT):给老板对,最后一栏留空让老板圈
-  const otW=[...otN,...otP].filter(x=>mark(x)==null);
+  const otW=[...otN,...otP].filter(x=>mark(x)==null).sort((a,b)=>a.ev.d-b.ev.d);
   st.otWait={head:["员工","类型","日期","星期","排班","应打卡","实际打卡","OT(分钟)","老板确认(算/不算)"],
     rows:otW.map(({r,ev,m})=>[r.s.name,r.s.pt?"兼职PT":"正职",st.month+"-"+String(ev.d).padStart(2,"0"),ev.wd,ev.code,planOf(ev,r.s.mode),(ev.t||ev.raw||[]).join("  "),m,""])};
   const otKpi=(key,list,name,note)=>{
