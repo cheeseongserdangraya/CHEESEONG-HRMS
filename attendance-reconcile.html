@@ -473,10 +473,12 @@ function renderResult(){
   const otN=otList(RN),otP=otList(RP);
   // 要你看过按「算 OT」才算数:格子的数字、打印报表、打卡比对都只认按过的
   const mark=({r,ev})=>((st.roster.ovr[r.s.id]||{})[ev.d]||{}).ot;
-  // 还没确认的 OT(正职 + PT):给老板对,最后一栏留空让老板圈
-  const otW=[...otN,...otP].filter(x=>mark(x)==null).sort((a,b)=>a.ev.d-b.ev.d);
-  st.otWait={head:["员工","类型","日期","星期","排班","应打卡","实际打卡","OT(分钟)","老板确认(算/不算)"],
-    rows:otW.map(({r,ev,m})=>[r.s.name,r.s.pt?"兼职PT":"正职",st.month+"-"+String(ev.d).padStart(2,"0"),ev.wd,ev.code,planOf(ev,r.s.mode),(ev.t||ev.raw||[]).join("  "),m,""])};
+  // 下载/打印用(正职 + PT):算 OT 的一份;还没确认的一份(最后一栏留空给老板圈)
+  const otSheet=(want,extra)=>{const l=[...otN,...otP].filter(x=>want(mark(x))).sort((a,b)=>a.ev.d-b.ev.d);
+    return{mins:l.reduce((n,x)=>n+x.m,0),head:["员工","类型","日期","星期","排班","应打卡","实际打卡","OT(分钟)",...extra],
+      rows:l.map(({r,ev,m})=>[r.s.name,r.s.pt?"兼职PT":"正职",st.month+"-"+String(ev.d).padStart(2,"0"),ev.wd,ev.code,planOf(ev,r.s.mode),(ev.t||ev.raw||[]).join("  "),m,...extra.map(()=>"")])}};
+  st.otYes=otSheet(v=>v===true,[]);st.otWait=otSheet(v=>v==null,["老板确认(算/不算)"]);
+  const otView=st.otView||"all";
   const otKpi=(key,list,name,note)=>{
     const cells=({r,ev,m})=>[esc(r.s.name),ev.d+"号（"+ev.wd+"）",esc(ev.code),esc(planOf(ev,r.s.mode)),esc((ev.t||ev.raw||[]).join("  ")),m+" 分"];
     const btns=x=>{const v=mark(x),at=`data-id="${esc(x.r.s.id)}" data-d="${x.ev.d}"`;
@@ -484,9 +486,12 @@ function renderResult(){
         :`${v?"<b>✓ 算 OT</b>":"✗ 不算"} <button class="btn" data-a="otundo" ${at}>撤销</button>`)+"</div>"};
     const yes=list.filter(x=>mark(x)===true),wait=list.filter(x=>mark(x)==null).length,head=["员工","日期","排班","应打卡","实际打卡","OT"];
     const rowOf=x=>ref(cells(x),x.r,x.ev);
-    const tools=otW.length?`<p><button class="btn pri" data-a="otxlsx">下载还没确认的 ${otW.length} 笔（Excel，给老板对）</button> <button class="btn" data-a="otprint">打印 / 存成 PDF</button> <span id="otmsg" class="hint"></span></p>`:"";
+    const chip=(v,lab)=>`<button class="btn${otView===v?" pri":""}" data-a="otview" data-v="${v}">${lab}</button>`;
+    const set=otView==="yes"?"yes":"wait",n=(set==="yes"?st.otYes:st.otWait).rows.length;
+    const tools=`<p style="display:flex;gap:6px;flex-wrap:wrap">${chip("all","全部 "+list.length)}${chip("yes","只看算 OT 的 "+yes.length)}${chip("wait","还没看的 "+wait)}</p>`
+      +(n?`<p><button class="btn" data-a="otxlsx" data-set="${set}">下载${set==="yes"?"算 OT 的":"还没确认的"} ${n} 笔（Excel${set==="yes"?"":"，给老板对"}）</button> <button class="btn" data-a="otprint" data-set="${set}">打印 / 存成 PDF</button> <span id="otmsg" class="hint"></span></p>`:"");
     return{key,tools,val:yes.length,label:name+"（你确认过的"+note+"）",sub:wait?`<br><span class="bad">还有 ${wait} 笔等你看</span>`:"",head,rows:yes.map(rowOf),
-      panelHead:[...head,"算不算"],panelRows:list.map(x=>ref([...cells(x),btns(x)],x.r,x.ev)),
+      panelHead:[...head,"算不算"],panelRows:list.filter(x=>otView==="all"||(otView==="yes"?mark(x)===true:mark(x)==null)).map(x=>ref([...cells(x),btns(x)],x.r,x.ev)),
       hint:"下班晚 "+OT_MIN+" 分钟以上的都列在这里。按「算 OT」的才会算进数字和打印报表，也才会出现在「打卡比对」的待确认表。"}};
   // 请假核对:请假管理的记录 对 打卡记录
   const lvBad=[],lvOk=[];
@@ -534,10 +539,11 @@ function renderResult(){
    ...(hrsOpen.length?[{key:"hrs",val:hrsOpen.length,label:"天 PT 出粮时数待填",head:["员工","日期","排班","打卡","原因"],rows:hrsOpen.map(({r,ev})=>[ptTag(r.s),dt(ev),esc(ev.code),tm(ev),esc(ev.needH)])}]:[]),
    ...(RP.length?[{key:"ptl",val:ptLate,label:"次 PT 迟到（不扣款）",head:["员工","日期","排班","应打卡","实际打卡","上班迟到","休息迟回"],rows:ptL.map(({r,ev})=>ref([esc(r.s.name),dt(ev),esc(ev.code),pl(ev,r.s),tm(ev),ev.late?ev.late+" 分":"",ev.backLate?ev.backLate+" 分":""],r,ev))}]:[])
   ];
-  st.printKeys=[...KP.map(k=>({key:k.key,label:k.label,val:k.val})),{key:"sumN",label:"每人汇总"+(RP.length?"（正职员工）":"")},...(RP.length?[{key:"sumP",label:"每人汇总（兼职 PT）"}]:[]),...(otW.length?[{key:"otwait",label:"还没确认的 OT（给老板对）",val:otW.length,off:true}]:[])];
+  st.printKeys=[...KP.map(k=>({key:k.key,label:k.label,val:k.val})),{key:"sumN",label:"每人汇总"+(RP.length?"（正职员工）":"")},...(RP.length?[{key:"sumP",label:"每人汇总（兼职 PT）"}]:[]),...(st.otWait.rows.length?[{key:"otwait",label:"还没确认的 OT（给老板对）",val:st.otWait.rows.length,off:true}]:[])];
   st.printBuild=keys=>{
     const tbl=k=>k.rows.length?`<table><thead><tr>${k.head.map(h=>`<th>${h}</th>`).join("")}</tr></thead><tbody>${k.rows.map(r=>`<tr>${r.map(c=>`<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table>`:"<p>没有。</p>";
     const part=key=>{
+      if(key==="otyeslist"){const w=st.otYes;return`<h3>确认算 OT：${w.rows.length} 笔，共 ${w.mins} 分钟</h3><table><thead><tr>${w.head.map(h=>`<th>${h}</th>`).join("")}</tr></thead><tbody>${w.rows.map(r=>`<tr>${r.map(c=>`<td>${esc(c)}</td>`).join("")}</tr>`).join("")}</tbody></table>`}
       if(key==="otwait"){const w=st.otWait;return`<h3>还没确认的 OT（请老板确认）：${w.rows.length} 笔</h3><table><thead><tr>${w.head.map(h=>`<th>${h}</th>`).join("")}</tr></thead><tbody>${w.rows.map(r=>`<tr>${r.map(c=>`<td>${esc(c)}</td>`).join("")}</tr>`).join("")}</tbody></table>`}
       if(key==="sumN")return`<h3>每人汇总${RP.length?"（正职员工）":""}</h3>${sumTable(RN,false)}`;
       if(key==="sumP")return`<h3>每人汇总（兼职 PT，迟到不扣款）</h3>${sumTable(RP,true)}`;
@@ -640,7 +646,7 @@ function downloadWb(wb,name,m){
 /* ---------- shell ---------- */
 function lock(){ // 只读帐号:所有会改资料的输入框和按钮都不能按(切换分页、只看还没处理的、下载报表照常可用)
   main.querySelectorAll("input,select,textarea,button").forEach(el=>{
-    if(el.id==="onlyOpen"||el.id==="revStaff"||el.dataset.pk||["export","print","printopen","otxlsx","otprint"].includes(el.dataset.a))return;
+    if(el.id==="onlyOpen"||el.id==="revStaff"||el.dataset.pk||["export","print","printopen","otxlsx","otprint","otview"].includes(el.dataset.a))return;
     el.disabled=true});
 }
 function render(){
@@ -657,10 +663,12 @@ main.addEventListener("click",e=>{
   const b=e.target.closest("[data-a]");if(!b)return;const a=b.dataset.a;
   if(a==="export"){exportXlsx();return}
   if(a==="printopen"){st.printOpen=!st.printOpen;render();return}
-  if(a==="otxlsx"){const w=st.otWait,wb=XLSX.utils.book_new(),ws=XLSX.utils.aoa_to_sheet([w.head,...w.rows]);
-    ws["!cols"]=[14,8,12,6,6,28,28,10,18].map(wch=>({wch}));XLSX.utils.book_append_sheet(wb,ws,"OT待确认");
-    downloadWb(wb,STORE[st.store]+" OT待确认 "+st.month+".xlsx",$("#otmsg"));return}
-  if(a==="print"||a==="otprint"){const keys=a==="otprint"?["otwait"]:(st.printKeys||[]).filter(k=>st.printSel[k.key]??!k.off).map(k=>k.key);
+  if(a==="otview"){st.otView=b.dataset.v;render();return}
+  if(a==="otxlsx"){const yes=b.dataset.set==="yes",w=yes?st.otYes:st.otWait,wb=XLSX.utils.book_new(),name=yes?"OT确认":"OT待确认";
+    const ws=XLSX.utils.aoa_to_sheet([w.head,...w.rows,...(yes?[["合计","","","","","",w.rows.length+" 笔",w.mins]]:[])]);
+    ws["!cols"]=[14,8,12,6,6,28,28,10,18].map(wch=>({wch}));XLSX.utils.book_append_sheet(wb,ws,name);
+    downloadWb(wb,STORE[st.store]+" "+name+" "+st.month+".xlsx",$("#otmsg"));return}
+  if(a==="print"||a==="otprint"){const keys=a==="otprint"?[b.dataset.set==="yes"?"otyeslist":"otwait"]:(st.printKeys||[]).filter(k=>st.printSel[k.key]??!k.off).map(k=>k.key);
     if(!keys.length){$("#prmsg").textContent="请至少打勾一项";return}
     let el=document.getElementById("printArea");if(!el){el=document.createElement("div");el.id="printArea";document.body.appendChild(el)}
     el.innerHTML=st.printBuild(keys);window.onafterprint=()=>{el.remove()};window.print();return}
