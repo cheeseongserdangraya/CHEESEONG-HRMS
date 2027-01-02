@@ -474,24 +474,26 @@ function renderResult(){
   // 要你看过按「算 OT」才算数:格子的数字、打印报表、打卡比对都只认按过的
   const mark=({r,ev})=>((st.roster.ovr[r.s.id]||{})[ev.d]||{}).ot;
   // 下载/打印用(正职 + PT):算 OT 的一份;还没确认的一份(最后一栏留空给老板圈)
-  const otSheet=(want,extra)=>{const l=[...otN,...otP].filter(x=>want(mark(x))).sort((a,b)=>a.ev.d-b.ev.d);
+  // 确认算 OT 的按名字排(员工名单顺序,同一人按日期);全部和还没看的按日期排
+  const byName=l=>[...l].sort((a,b)=>st.staff.indexOf(a.r.s)-st.staff.indexOf(b.r.s)||a.ev.d-b.ev.d);
+  const otSheet=(want,extra,order)=>{const l=order([...otN,...otP].filter(x=>want(mark(x))));
     return{mins:l.reduce((n,x)=>n+x.m,0),head:["员工","类型","日期","星期","排班","应打卡","实际打卡","OT(分钟)",...extra],
       rows:l.map(({r,ev,m})=>[r.s.name,r.s.pt?"兼职PT":"正职",st.month+"-"+String(ev.d).padStart(2,"0"),ev.wd,ev.code,planOf(ev,r.s.mode),(ev.t||ev.raw||[]).join("  "),m,...extra.map(()=>"")])}};
-  st.otYes=otSheet(v=>v===true,[]);st.otWait=otSheet(v=>v==null,["老板确认(算/不算)"]);
+  st.otYes=otSheet(v=>v===true,[],byName);st.otWait=otSheet(v=>v==null,["老板确认(算/不算)"],l=>l.sort((a,b)=>a.ev.d-b.ev.d));
   const otView=st.otView||"all";
   const otKpi=(key,list,name,note)=>{
     const cells=({r,ev,m})=>[esc(r.s.name),ev.d+"号（"+ev.wd+"）",esc(ev.code),esc(planOf(ev,r.s.mode)),esc((ev.t||ev.raw||[]).join("  ")),m+" 分"];
     const btns=x=>{const v=mark(x),at=`data-id="${esc(x.r.s.id)}" data-d="${x.ev.d}"`;
       return'<div style="white-space:nowrap">'+(v==null?`<button class="btn pri" data-a="otyes" ${at}>算 OT</button> <button class="btn" data-a="otno" ${at}>不算</button>`
         :`${v?"<b>✓ 算 OT</b>":"✗ 不算"} <button class="btn" data-a="otundo" ${at}>撤销</button>`)+"</div>"};
-    const yes=list.filter(x=>mark(x)===true),wait=list.filter(x=>mark(x)==null).length,head=["员工","日期","排班","应打卡","实际打卡","OT"];
+    const yes=byName(list.filter(x=>mark(x)===true)),wait=list.filter(x=>mark(x)==null).length,head=["员工","日期","排班","应打卡","实际打卡","OT"];
     const rowOf=x=>ref(cells(x),x.r,x.ev);
     const chip=(v,lab)=>`<button class="btn${otView===v?" pri":""}" data-a="otview" data-v="${v}">${lab}</button>`;
     const set=otView==="yes"?"yes":"wait",n=(set==="yes"?st.otYes:st.otWait).rows.length;
     const tools=`<p style="display:flex;gap:6px;flex-wrap:wrap">${chip("all","全部 "+list.length)}${chip("yes","只看算 OT 的 "+yes.length)}${chip("wait","还没看的 "+wait)}</p>`
       +(n?`<p><button class="btn" data-a="otxlsx" data-set="${set}">下载${set==="yes"?"算 OT 的":"还没确认的"} ${n} 笔（Excel${set==="yes"?"":"，给老板对"}）</button> <button class="btn" data-a="otprint" data-set="${set}">打印 / 存成 PDF</button> <span id="otmsg" class="hint"></span></p>`:"");
     return{key,tools,val:yes.length,label:name+"（你确认过的"+note+"）",sub:wait?`<br><span class="bad">还有 ${wait} 笔等你看</span>`:"",head,rows:yes.map(rowOf),
-      panelHead:[...head,"算不算"],panelRows:list.filter(x=>otView==="all"||(otView==="yes"?mark(x)===true:mark(x)==null)).map(x=>ref([...cells(x),btns(x)],x.r,x.ev)),
+      panelHead:[...head,"算不算"],panelRows:(otView==="yes"?yes:list.filter(x=>otView==="all"||mark(x)==null)).map(x=>ref([...cells(x),btns(x)],x.r,x.ev)),
       hint:"下班晚 "+OT_MIN+" 分钟以上的都列在这里。按「算 OT」的才会算进数字和打印报表，也才会出现在「打卡比对」的待确认表。"}};
   // 请假核对:请假管理的记录 对 打卡记录
   const lvBad=[],lvOk=[];
